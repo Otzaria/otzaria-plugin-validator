@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           existing=$(gh api --paginate 'repos/{owner}/{repo}/pulls?state=open&per_page=100' \
-            --jq '.[] | select(.head.ref | startswith("chore/sdk-spec-")) | [.head.ref, .head.sha] | @tsv')
+            --jq '.[] | select(.head.repo.full_name == .base.repo.full_name) | select(.head.ref | startswith("chore/sdk-spec-")) | [.head.ref, .head.sha] | @tsv')
           if [ -n "$existing" ]; then
             while IFS=$'\t' read -r pending_branch pending_sha; do
               runs=$(gh run list --workflow ci.yml --commit "$pending_sha" --limit 1 --json databaseId --jq 'length')
