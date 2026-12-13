@@ -135,6 +135,45 @@ test('top-bar exception does not leak to the next rule', () => {
   )
 })
 
+test('design rules allow inherited/system UI fonts from the generated SDK policy', () => {
+  const css = [
+    'body { color: var(--color-text); font-family: var(--font-main); }',
+    ...vendoredSpec.designRules.fontFamilyKeywords.map((keyword, i) =>
+      `.rule-${i} { font-family: ${keyword.toUpperCase()}; }`),
+  ].join('\n')
+  const report = checkDesignCompliance(new Map([['styles.css', css]]))
+  assert.deepStrictEqual(report.violations, [])
+  assert.strictEqual(report.compliant, true)
+})
+
+test('font-face is a definition; a hardcoded family in an ordinary rule is still reported', () => {
+  const definitions = "@font-face { font-family: 'Book Font'; src: url('./book.woff2'); }\n" +
+    '.page { color: var(--color-text); font-family: var(--font-main); }'
+  const ok = checkDesignCompliance(new Map([['styles.css', definitions]]))
+  assert.deepStrictEqual(ok.violations, [])
+  const bad = checkDesignCompliance(new Map([['styles.css', `${definitions}\n.card { font-family: 'Book Font'; }`]]))
+  assert.strictEqual(bad.violations.filter((message) => message.includes('font-family')).length, 1)
+  assert.ok(bad.violations[0].endsWith(vendoredSpec.designRules.hints.fontFamily))
+})
+
+test('design guidance for dimensions comes from the same generated rules as the app', () => {
+  const report = checkDesignCompliance(new Map([['styles.css',
+    '.card { color: var(--color-text); font-size: 18px; border-radius: 12px; }',
+  ]]))
+  assert.ok(report.violations.some((message) => message.endsWith(vendoredSpec.designRules.hints.fontSizePx)))
+  assert.ok(report.violations.some((message) => message.endsWith(vendoredSpec.designRules.hints.radiusPx)))
+})
+
+test('code scanner preserves regex character classes and URL strings while dropping comments', () => {
+  const { scanCodeForApiUsage } = require('../src/extendedValidator')
+  const code = [
+    "const slash = /[/]/g; // Otzaria.call('library.getBook')",
+    "const letters = /[a-z]+/i; /* Otzaria.call('library.getBooks') */",
+    "const url = 'https://example.test/path'; Otzaria.call('app.getTheme')",
+  ].join('\n')
+  assert.deepStrictEqual([...scanCodeForApiUsage(code).methods], ['app.getTheme'])
+})
+
 test('invalid plugin produces blocking errors', () => {
   const r = validateSource({ kind: 'dir', root: fx('invalid-plugin') }, opts)
   const joined = r.errors.join('\n')

@@ -8,6 +8,7 @@ const {
   BASELINE_PERMISSIONS,
   LEGACY_PERMISSION_ALIASES,
   PERMISSION_MIN_VERSION,
+  SPEC,
 } = require('./knownApi')
 const { compareCoreVersions } = require('./manifestValidator')
 const { validateWhenConditions } = require('./whenValidator')
@@ -48,7 +49,9 @@ function stripCommentsForScan(text) {
   )
 
   stripped = stripped.replace(
-    /(^|[=(,;:!?~&|+\-*/%<>{}[\]]|=>|\breturn\b|\bthrow\b|\bin\b|\bof\b|\btypeof\b|\bdelete\b|\bvoid\b|\binstanceof\b|\bnew\b)(\s*)(\/(?:\\.|\[(?:\\.|[^\]\\\n\r])*\]|[^/\\\n\r])+?\/[gimsuyd]*)/g,
+    // Keep '[' exclusive to the character-class branch. Disjoint alternatives
+    // avoid ambiguous backtracking while retaining ordinary regex literals.
+    /(^|[=(,;:!?~&|+\-*/%<>{}[\]]|=>|\breturn\b|\bthrow\b|\bin\b|\bof\b|\btypeof\b|\bdelete\b|\bvoid\b|\binstanceof\b|\bnew\b)(\s*)(\/(?:\\.|\[(?:\\.|[^\]\\\n\r])*\]|[^/\\[\n\r])+?\/[gimsuyd]*)/g,
     (_m, ctx, ws, re) => {
       const idx = placeholders.length
       placeholders.push(re)
@@ -82,15 +85,23 @@ function scanCodeForApiUsage(text) {
 
 // ---- Design compliance (DESIGN_GUIDE.md) ------------------------------------
 
-const ALLOWED_COLOR_KEYWORDS = new Set([
-  'inherit', 'initial', 'unset', 'revert', 'currentcolor', 'transparent', 'none',
-])
+// Generated from plugin_design_rules.dart in the app. Keep policy and wording
+// in that source; updating the bundled spec updates both validators together.
+const DESIGN_RULES = SPEC.designRules
+const ALLOWED_COLOR_KEYWORDS = new Set(DESIGN_RULES.colorKeywords)
+const ALLOWED_FONT_FAMILY_KEYWORDS = new Set(DESIGN_RULES.fontFamilyKeywords)
+const TOP_BAR_SELECTOR_RE = new RegExp(DESIGN_RULES.topBarSelectorPattern, 'i')
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const SKIPPED_AT_RULE_RE = DESIGN_RULES.skippedAtRules.length === 0 ? null : new RegExp(
+  `@(?:${DESIGN_RULES.skippedAtRules.map(escapeRegex).join('|')})\\s*\\{[^}]*\\}`, 'gi'
+)
 const NAMED_COLOR_RE = /\b(black|white|red|green|blue|yellow|gray|grey|purple|orange|pink|brown|cyan|magenta|silver|gold|maroon|navy|teal|olive|aqua|fuchsia|lime|violet|indigo|coral|crimson|salmon|khaki|beige|ivory|wheat|tan|chocolate|tomato|turquoise|orchid)\b/i
 const HEX_COLOR_RE = /#[0-9a-fA-F]{3,8}\b/g
 const RGB_HSL_RE = /\b(?:rgb|rgba|hsl|hsla)\s*\(/g
 const COLOR_PROP_RE = /(?:^|[\s;{])(color|background(?:-color)?|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline(?:-color)?|fill|stroke)\s*:\s*([^;}]+)/gi
 
 const stripCssComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '')
+const stripSkippedAtRules = (css) => SKIPPED_AT_RULE_RE ? css.replace(SKIPPED_AT_RULE_RE, '') : css
 
 // הסלקטור של הכלל שבתוכו נמצא ההיסט — לחריגים תלויי-סלקטור בסריקת ה-CSS.
 // (סריקה טקסטואלית: נסוגים אל ה-'{' הפותח, והסלקטור הוא מה שלפניו עד סוף
@@ -104,7 +115,7 @@ function selectorAtOffset(css, index) {
 
 // פס כותרת התוסף — הסלקטור המוסכם ב-DESIGN_GUIDE (`.topbar` / `.top-bar`).
 function isTopBarSelector(selector) {
-  return /top-?bar/i.test(selector)
+  return TOP_BAR_SELECTOR_RE.test(selector)
 }
 
 // קבצים מגיעים כטקסט מהתיקייה וכ-Buffer מהארכיון — שני הצרכנים, אותה סריקה.
@@ -146,7 +157,7 @@ function checkDesignCompliance(files) {
   }
 
   for (const { name, css } of cssChunks) {
-    const stripped = stripCssComments(css).replace(/--[a-zA-Z_][\w-]*\s*:\s*[^;}]+;?/g, '')
+    const stripped = stripSkippedAtRules(stripCssComments(css)).replace(/--[a-zA-Z_][\w-]*\s*:\s*[^;}]+;?/g, '')
     const seen = new Set()
     const addOnce = (type, message) => {
       if (seen.has(type)) return
@@ -183,10 +194,10 @@ function checkDesignCompliance(files) {
     let fmMatch
     while ((fmMatch = fontFamRe.exec(stripped)) !== null) {
       const value = fmMatch[1].trim()
-      if (!/var\s*\(\s*--font/i.test(value)) {
-        addOnce('font-family', `${name}: font-family מקודד ("${value.slice(0, 50)}"). חובה var(--font-main)`)
-        break
-      }
+      if (/var\s*\(\s*--font/i.test(value)) continue
+      if (ALLOWED_FONT_FAMILY_KEYWORDS.has(value.toLowerCase())) continue
+      addOnce('font-family', `${name}: font-family מקודד ("${value.slice(0, 50)}"). ${DESIGN_RULES.hints.fontFamily}`)
+      break
     }
 
     const fontSizeRe = /font-size\s*:\s*([^;}]+)/gi
@@ -200,7 +211,7 @@ function checkDesignCompliance(files) {
       // שהפס לא יתנפח עם גופן הקריאה של המשתמש. נאכף לפי שם הסלקטור.
       if (isTopBarSelector(selectorAtOffset(stripped, fsMatch.index))) continue
       if (/\d+\s*px/i.test(value)) {
-        addOnce('font-size-px', `${name}: font-size ב-px קבוע ("${value.slice(0, 30)}"). חובה em/rem או var(--font-size-base) (px מותר רק בסלקטור פס הכותרת — ראו DESIGN_GUIDE.md)`)
+        addOnce('font-size-px', `${name}: font-size ב-px קבוע ("${value.slice(0, 30)}"). ${DESIGN_RULES.hints.fontSizePx}`)
         break
       }
     }
@@ -213,7 +224,7 @@ function checkDesignCompliance(files) {
       if (/^0(?:px)?(?:\s+0(?:px)?)*$/.test(value)) continue
       if (/^\d+(?:\.\d+)?\s*%$/.test(value)) continue
       if (/\d+\s*px/i.test(value)) {
-        addOnce('radius-px', `${name}: border-radius ב-px קבוע ("${value.slice(0, 30)}"). חובה var(--radius-sm/md/lg/pill)`)
+        addOnce('radius-px', `${name}: border-radius ב-px קבוע ("${value.slice(0, 30)}"). ${DESIGN_RULES.hints.radiusPx}`)
         break
       }
     }
