@@ -161,6 +161,7 @@ jobs:
 |---|---|
 | `passed` | `'true'` אם האימות עבר. |
 | `total-plugins` / `total-errors` / `total-warnings` | מונים. |
+| `platforms` | JSON של `{ "<id>": { "declared": [...] \| null, "inferred": [...], "heuristic": true } }` לכל תוסף שנבדק — הצהרת המחבר מול אומדן זמינות API. `inferred` מיועד להערות בלבד, ואינו קובע תאימות או סינון בחנות. ראו "פלטפורמות נתמכות". |
 | `published` | `'true'` אם נדחף עדכון לחנות. |
 | `pending-approval` | `'true'` אם הדחיפה ממתינה לאישור מנהל — קורה רק ביצירת תוסף חדש (דחיפה ראשונה), לא בעדכון גרסה. |
 | `plugin-file` / `sha256` | נתיב ה‑`.otzplugin` שנבנה ו‑hash שלו. |
@@ -237,6 +238,9 @@ build/**
 - הרשאה שאינה ברשימת ההרשאות הרשמית (עם רמז לתיקון).
 - `contributes.databaseSources` ללא הרשאת `database.read`, או רשומות לא תקינות.
 - `toolTab.iconName` שאינו שם אייקון FluentUI 24px תקין.
+- `platforms` שהוצהר ואינו מערך לא‑ריק, ללא כפילויות, של ערכים מתוך
+  `windows`, `linux`, `macos`, `android`, `ios` (שדה חדש — ראו "פלטפורמות נתמכות";
+  אוצריא עצמה עדיין מתעלמת ממנו).
 - `entrypoint` שחורג מגבולות התיקייה, לא קיים, או יושב בתיקייה מוחרגת מאריזה.
 - הרשאה או API שקיימים רק בגרסה חדשה מ‑`minAppVersion` שהוצהר.
 - תנאי `when` פגום על תרומה ב‑`contributes.startup` (`toolbarItems`,
@@ -257,10 +261,60 @@ build/**
 - שימוש ב‑method ללא ההרשאה הנדרשת, או event ללא `events.subscribe:*`.
 - `network.access`/`network.enabled` עם `network.allowlist` ריק או כתובות לא תקינות.
 
+**הערות פלטפורמה** (notices; לעולם לא מפילות, גם עם `fail-on-warnings`):
+קריאות שזמינותן אינה תואמת את הצהרת `platforms`, הצעות להצהרה והערות על מתודות
+שעובדות חלקית. יש לבדוק אם הקריאה מוגנת או אם התוסף מספק חלופה.
+
 **הערות עיצוב** (notices; לעולם לא מפילות — לפי `DESIGN_GUIDE.md`):
 
 - `<html>` ללא `dir="rtl"` / `lang="he"`, צבעי hex/rgb/שמות באנגלית מקודדים,
   `font-family`/`font-size`/`border-radius` מקודדים, או היעדר שימוש ב‑`var(--color-*)`.
+
+## פלטפורמות נתמכות (`platforms`)
+
+שדה מניפסט **אופציונלי** שמצהיר באילו מערכות הפעלה התוסף עובד. הערכים הם אלה
+שאוצריא מוסרת לתוסף ב‑`payload.app.platform` / `app.getInfo`:
+
+```json
+"platforms": ["windows", "linux", "macos"]
+```
+
+- **חסר** = לא הוצהר — התוסף נחשב מיועד לכל הפלטפורמות (כמו היום).
+- **הוצהר** = מערך לא‑ריק, ללא כפילויות, מתוך `windows`, `linux`, `macos`, `android`, `ios`.
+  ערך אחר חוסם.
+
+בנוסף, הוולידטור מציג **אומדן לזמינות ה-API**: אותה סריקה סטטית של
+`Otzaria.call('…')` שמשמשת להצלבת ההרשאות, מול מפת המגבלות ב‑`src/platforms.js`
+(כל רשומה מצטטת את המקום בקוד אוצריא). הסריקה אינה מנתחת זרימת קוד, תנאים או
+טיפול בכישלון. אזכור של `payload.app.platform`, `app.getInfo` או `isDesktop()`
+במקום כלשהו בקובץ אינו מוכיח שקריאה אחרת בו מוגנת, ולכן אינו מסתיר את הממצא.
+
+| מה בקוד | פלטפורמות | מקור באוצריא |
+|---|---|---|
+| `shortcut.create` | windows, linux, macos | `plugin_shortcut_service.dart` (`error.unsupported` בנייד) |
+| `ui.print`, `ui.exportPdf` | windows, linux, macos, ios | `plugin_print_service.dart` (`error.unsupported_platform` באנדרואיד) |
+
+הערות בלבד (לא משנות את ההסקה): `shortcut.create` עם `location: 'startMenu'` —
+Windows בלבד; `fonts.listInstalled` עשוי להחזיר רשימה ריקה בהתאם לגרסה ולפלטפורמה
+(גרסאות חדשות תומכות גם ב-macOS/Linux ובגופנים מיובאים ב-iOS); PDF ב‑`<iframe>`
+מובנה עובד רק ב‑Windows/macOS.
+
+`import`/`export` בקובץ כניסה ללא ממשק מקבל הערה נפרדת: טעינת מודולים תלויה גם
+בגרסת אוצריא ובמקור האחסון שנשמר בעת ההתקנה. Windows/macOS והתקנות Linux חדשות
+תומכים במעטפת מודולים; התקנות Linux ותיקות ו-Android משתמשים בסקריפט רגיל.
+לכן אין כאן הסקה אוטומטית ש-Linux אינו נתמך. ראו
+[תוסף ללא ממשק בתיעוד ה-SDK](https://github.com/Otzaria/otzaria/blob/dev/docs/plugin-sdk/README.md#תוסף-ללא-ממשק-headless).
+
+התוצאה מוצגת בעמודת "פלטפורמות" בטבלת הסיכום ובפלט `platforms`:
+
+- `declared` — הפלטפורמות שהמחבר הצהיר עליהן, או `null` כשלא הצהיר.
+- `inferred` — חיתוך הזמינות של הקריאות שנמצאו; `heuristic: true` מסמן שזה אומדן בלבד.
+- אי-התאמה להצהרה — **notice** שמבקש לוודא הגנה או חלופה.
+- אין הצהרה ונמצאה קריאה מוגבלת — **notice** עם הצעה, לשימוש אחרי בדיקת ההגנות והחלופות.
+
+קריאות דינמיות (`Otzaria.call(name)`) אינן מזוהות, וקריאות בקוד שאינו מופעל עדיין
+עשויות להיספר. אין להשתמש ב-`inferred` לסינון התקנות או לשינוי אוטומטי של המניפסט;
+לכך משמשת הצהרת `platforms` של המחבר. גם אומדן "כולן" אינו אישור שהתוסף נבדק בכל מערכת.
 
 ## הרצה מקומית
 
