@@ -25,6 +25,8 @@ jobs:
       MONGODB_SERVER_SELECTION_TIMEOUT_MS: '5000'
     services:
       mongodb:
+        # מוצמד ל-7.0 כמו ב-deploy.yml של האתר: mongo:8.0 ומעלה קורס על קרנל 6.19+
+        # של ה-runner (SERVER-121912). Renovate חסום לעדכון major כאן (renovate.json).
         image: mongo:7.0
         ports:
           - 27017:27017
