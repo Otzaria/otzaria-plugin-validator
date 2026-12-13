@@ -46,6 +46,9 @@ function parseSpecJson(raw) {
   }
   const list = (value, field) => {
     if (!Array.isArray(value)) throw new Error(`missing array field "${field}"`)
+    if (value.some((item) => typeof item !== 'string')) {
+      throw new Error(`non-string entry in "${field}"`)
+    }
     return value
   }
   const map = (value, field) => {
@@ -61,7 +64,18 @@ function parseSpecJson(raw) {
     throw new Error('spec looked malformed (too few permissions/methods)')
   }
 
-  map(data.settings, 'settings')
+  const stringMap = (value, field) => {
+    const result = map(value, field)
+    if (Object.values(result).some((item) => typeof item !== 'string')) {
+      throw new Error(`non-string value in "${field}"`)
+    }
+    return result
+  }
+  const settings = map(data.settings, 'settings')
+  if (settings.policy !== 'blocklist') throw new Error('unsupported settings policy')
+  for (const key of ['blockedSubstrings', 'blockedPrefixes', 'blockedKeys']) {
+    list(settings[key], `settings.${key}`)
+  }
   return {
     permissions: new Set(permissions),
     apiMethods: new Set([
@@ -69,10 +83,10 @@ function parseSpecJson(raw) {
       ...list(data.undocumentedApiMethods, 'undocumentedApiMethods'),
     ]),
     methodMinVersions: new Map(
-      Object.entries(map(data.methodMinVersions, 'methodMinVersions'))
+      Object.entries(stringMap(data.methodMinVersions, 'methodMinVersions'))
     ),
     methodPermissions: new Map(
-      Object.entries(map(data.methodPermissions, 'methodPermissions'))
+      Object.entries(stringMap(data.methodPermissions, 'methodPermissions'))
     ),
     events: new Set(list(data.events, 'events')),
     source: 'remote',

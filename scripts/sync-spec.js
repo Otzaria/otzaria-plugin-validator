@@ -1,52 +1,51 @@
 #!/usr/bin/env node
 'use strict'
 
-// Refresh the vendored SDK spec (src/spec.json) from the Otzaria repo.
-//
-//   npm run sync:spec                       # from Otzaria/otzaria@dev
-//   npm run sync:spec -- --from <path|url>  # from a local checkout or a URL
-//
-// The spec itself is GENERATED in the Otzaria repo
-// (dart run tool/plugins/generate_plugin_spec.dart). Never hand-edit either copy.
-
 const fs = require('fs')
 const path = require('path')
+const { validateFullSpecJson } = require('./validate-spec')
+const { fetchText, sourceUrl, SPEC_PATH, SOURCE_PATH } = require('./spec-source')
 
-const { DEFAULT_SPEC_URL, parseSpecJson } = require('../src/apiSpec')
+async function syncSpec(args = process.argv.slice(2)) {
+  const fromIndex = args.indexOf('--from')
+  const refIndex = args.indexOf('--ref')
+  if (fromIndex !== -1 && refIndex !== -1) throw new Error('Use either --from or --ref')
+  if (fromIndex !== -1 && !args[fromIndex + 1]) throw new Error('--from requires a path or URL')
+  if (refIndex !== -1 && !args[refIndex + 1]) throw new Error('--ref requires a Git ref')
 
-const TARGET = path.join(__dirname, '..', 'src', 'spec.json')
-
-function readFrom(source) {
-  if (/^https?:\/\//.test(source)) {
-    return fetch(source, { cache: 'no-store' }).then((res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status} from ${source}`)
-      return res.text()
-    })
+  let source
+  let text
+  if (fromIndex !== -1) {
+    const from = args[fromIndex + 1]
+    text = /^https?:\/\//.test(from)
+      ? await fetchText(from)
+      : fs.readFileSync(fs.statSync(from).isDirectory()
+        ? path.join(from, 'docs', 'plugin-sdk', 'spec.json') : from, 'utf8')
+  } else {
+    const ref = refIndex === -1 ? 'dev' : args[refIndex + 1]
+    // Resolve the last spec change, not every unrelated application commit.
+    const commits = JSON.parse(await fetchText(
+      'https://api.github.com/repos/Otzaria/otzaria/commits?' +
+      new URLSearchParams({ path: 'docs/plugin-sdk/spec.json', sha: ref, per_page: '1' })
+    ))
+    if (!Array.isArray(commits) || !/^[a-f0-9]{40}$/.test(commits[0]?.sha || '')) {
+      throw new Error('Could not resolve the SDK spec commit')
+    }
+    source = { repository: 'Otzaria/otzaria', commit: commits[0].sha, path: 'docs/plugin-sdk/spec.json' }
+    text = await fetchText(sourceUrl(source))
   }
-  const file = fs.statSync(source).isDirectory()
-    ? path.join(source, 'docs', 'plugin-sdk', 'spec.json')
-    : source
-  return Promise.resolve(fs.readFileSync(file, 'utf8'))
+  validateFullSpecJson(text)
+  const changed = !fs.existsSync(SPEC_PATH) || fs.readFileSync(SPEC_PATH, 'utf8') !== text
+  if (changed) fs.writeFileSync(SPEC_PATH, text)
+  if (source) fs.writeFileSync(SOURCE_PATH, JSON.stringify(source, null, 2) + '\n')
+  console.log(changed ? 'src/spec.json updated.' : 'src/spec.json is already up to date.')
+  if (!source) console.log('Local preview only; run sync:spec after committing the upstream spec to record its source.')
+  return { changed, source }
 }
 
-async function main() {
-  const idx = process.argv.indexOf('--from')
-  const source = idx !== -1 ? process.argv[idx + 1] : DEFAULT_SPEC_URL
-  if (!source) throw new Error('--from requires a path or URL')
-
-  const text = await readFrom(source)
-  parseSpecJson(text) // rejects a truncated or wrong-schema file before writing
-
-  const before = fs.existsSync(TARGET) ? fs.readFileSync(TARGET, 'utf8') : null
-  if (before === text) {
-    console.log(`src/spec.json is already up to date (source: ${source}).`)
-    return
-  }
-  fs.writeFileSync(TARGET, text)
-  console.log(`src/spec.json updated from ${source}.`)
-}
-
-main().catch((err) => {
+if (require.main === module) syncSpec().catch((err) => {
   console.error(err.message || err)
   process.exitCode = 1
 })
+
+module.exports = { syncSpec }
