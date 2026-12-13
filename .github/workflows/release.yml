@@ -8,6 +8,11 @@ on:
     branches: [main]
     paths: [package.json]
   workflow_dispatch:
+    inputs:
+      website-ref:
+        description: 'Optional immutable website commit for a coordinated consumer upgrade'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -60,6 +65,16 @@ jobs:
           npm test
           npm run test:spec-drift -- --require-live
 
+      - name: Validate the consumer revision
+        if: steps.tag.outputs.exists == 'false'
+        env:
+          WEBSITE_REF: ${{ inputs.website-ref || 'master' }}
+        run: |
+          if [ "$WEBSITE_REF" != master ] && ! [[ "$WEBSITE_REF" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'website-ref must be an immutable commit SHA.' >&2
+            exit 1
+          fi
+
       # האתר צורך את ראש תגית v1 בכל בנייה, ולכן הזזת התגית משנה מיד
       # מה שהחנות מריצה. בלי השער הזה גרסה ששוברת את הבנייה של האתר
       # מתגלה רק בפריסה הבאה שלו, אחרי ש-v1 כבר זזה. מאגר ציבורי —
@@ -70,6 +85,7 @@ jobs:
         with:
           repository: Otzaria/Otzaria_Website
           path: website
+          ref: ${{ inputs.website-ref || 'master' }}
 
       - name: Setup Node.js for the website build
         if: steps.tag.outputs.exists == 'false'
