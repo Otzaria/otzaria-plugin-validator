@@ -4,9 +4,10 @@
 // app generates from its own constants (tool/plugins/generate_plugin_spec.dart
 // in Otzaria/otzaria → docs/plugin-sdk/spec.json).
 //
-// The spec is VENDORED at src/spec.json, so the validator behaves identically
-// with or without network. `npm run sync:spec` refreshes it and
-// `npm run test:spec-drift` fails when it lags behind the app.
+// The spec is VENDORED at src/spec.json for offline validation. A live fetch
+// can recognize newer APIs, while this snapshot owns existing method rules.
+// `npm run sync:spec` refreshes it; the drift check compares its pinned source
+// unless --live is requested.
 //
 // Everything below that is NOT in the spec is a validator-local rule and is
 // marked as such.
