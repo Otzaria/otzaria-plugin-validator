@@ -1,0 +1,78 @@
+name: Sync SDK spec
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: sync-sdk-spec
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'Otzaria/otzaria-plugin-validator'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+      - name: Refresh the generated app contract
+        run: npm run sync:spec
+      - name: Verify the candidate contract
+        run: |
+          npm test
+          npm run test:spec-drift -- --require-live
+      - name: Open one reviewable SDK update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing=$(gh api --paginate 'repos/{owner}/{repo}/pulls?state=open&per_page=100' \
+            --jq '.[] | select(.head.ref | startswith("chore/sdk-spec-")) | [.head.ref, .head.sha] | @tsv')
+          if [ -n "$existing" ]; then
+            while IFS=$'\t' read -r pending_branch pending_sha; do
+              runs=$(gh run list --workflow ci.yml --commit "$pending_sha" --limit 1 --json databaseId --jq 'length')
+              if [ "$runs" = 0 ]; then
+                gh workflow run ci.yml --ref "$pending_branch"
+              fi
+            done <<< "$existing"
+            echo '::notice::An SDK update is already awaiting review.'
+            exit 0
+          fi
+          if git diff --quiet -- src/spec.json; then
+            exit 0
+          fi
+          source=$(node -p "require('./src/spec-source.json').commit")
+          branch="chore/sdk-spec-${source:0:12}"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1; then
+            previous=$(gh pr list --state closed --head "$branch" --limit 1 --json number --jq 'length')
+            if [ "$previous" != 0 ]; then
+              echo '::notice::This SDK update was already reviewed and closed.'
+              exit 0
+            fi
+            # Recover after a push succeeded but PR creation failed. Never
+            # overwrite the existing branch or execute its contents here.
+            echo 'Recovering an SDK update branch without a pull request.'
+          else
+            npm version patch --no-git-tag-version
+            git switch -c "$branch"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add src/spec.json src/spec-source.json package.json
+            git commit -m "chore: sync plugin SDK from Otzaria/otzaria@$source"
+            git push origin "$branch"
+          fi
+          printf '%s\n\n%s\n' \
+            "Refresh the generated SDK contract from Otzaria/otzaria@$source." \
+            'Unit tests and immutable-source verification passed. Review and merge to publish the patch release; this workflow never merges automatically.' > /tmp/sdk-pr-body.md
+          gh pr create --base main --head "$branch" --title 'chore: sync the generated plugin SDK' --body-file /tmp/sdk-pr-body.md
+          gh workflow run ci.yml --ref "$branch"

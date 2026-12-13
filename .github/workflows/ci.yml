@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   unit-tests:
@@ -22,9 +26,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '20'
-      # --require-live: ל-CI יש רשת, ולכן דילוג כאן משמעו תקלה — לא ירוק שקט.
-      # ‏אדום צפוי עד ש-docs/plugin-sdk/spec.json יגיע ל-Otzaria/otzaria@dev:
-      # זהו כשל אמיתי של תלות סדר, ועדיף עליו מבדיקה מוחלשת שעוברת.
+      # Verify every field against the recorded immutable upstream commit.
+      # Freshness against dev is handled by the scheduled SDK sync workflow.
       - run: npm run test:spec-drift -- --require-live
 
   self-test-valid:

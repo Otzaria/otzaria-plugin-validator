@@ -341,26 +341,36 @@ git config core.hooksPath .githooks
 **אין לערוך אותו ביד** — וגם לא את הרשימות ב‑`src/knownApi.js`, שנגזרות ממנו.
 
 ```bash
-npm run sync:spec                        # מ‑Otzaria/otzaria@dev
-npm run sync:spec -- --from ../otzaria    # מ‑checkout מקומי
-npm run test:spec-drift                  # נכשל כשהעותק סחף מהמפרט החי
+npm run sync:spec                         # מ‑Otzaria/otzaria@dev, עם תיעוד SHA המקור
+npm run sync:spec -- --ref <commit-or-tag> # בחירת מקור מפורשת
+npm run sync:spec -- --from ../otzaria     # תצוגה מקומית; אינה משנה את SHA המקור
+npm run test:spec-drift -- --require-live  # זהות מלאה למקור המוצמד
+npm run test:spec-drift -- --live --require-live # בדיקת עדכניות מול dev
 ```
 
-**מה נכשל אם שוכחים:** ה‑job `spec-drift` ב‑CI משווה את העותק למפרט החי
-ונכשל על כל הפרש (מדלג בשקט אם המפרט אינו נגיש, כדי שרשת נופלת לא
-תצבע אותו אדום). בלי ריענון, API חדש לא יוכר במסלול שללא רשת.
+`src/spec-source.json` מתעד את ה־commit המדויק באוצריא שממנו נלקח הקובץ.
+ה־job `spec-drift` מאמת מולו את כל השדות, כולל שדות מקוננים וחדשים, ונכשל גם
+כשאי אפשר לקרוא או לפענח את המקור. שינוי בלתי קשור ב־dev אינו משנה בדיקה של
+PR קיים. הרצה מקומית בלי `--require-live` מדווחת במפורש אם ההשוואה לא בוצעה.
+
+ה־workflow `Sync SDK spec` בודק את `dev` כל שש שעות וניתן להפעלה ידנית. כשיש
+מפרט חדש, הוא מריץ בדיקות ופותח PR לעדכון העותק, מקורו וגרסת ה־patch. הוא
+משאיר PR אחד ממתין לסקירה ואינו ממזג בעצמו. המיזוג משחרר את החבילה בתהליך
+הרגיל; בלי רענון, יכולות חדשות עדיין אינן זמינות במסלול שללא רשת.
 
 כללים שאין להם מקביל באפליקציה נשארים ב‑`src/knownApi.js` ומסומנים שם
 `VALIDATOR-LOCAL` (למשל `PERMISSION_MIN_VERSION`, ומתודות לא‑מתועדות שבתוספים
-קיימים). כללי הרשת אינם חלק מהמפרט.
+קיימים). נתוני כללי העיצוב נקראים מ־`designRules` שבמפרט; הלוגיקה המשותפת
+ל־Action ולאתר ממומשת פעם אחת בחבילה.
 
 ## שימוש כחבילה — החנות נשענת על הריפו הזה
 
 המאגר הוא גם **חבילת npm**, והחנות (`Otzaria_Website`) צורכת אותה: אין באתר
-מימוש שני של אותם כללים. שם היא מוצהרת כך:
+מימוש שני של אותם כללים. להתקנה ניתנת לשחזור יש להצמיד גרסה או commit ולשמור
+גם את `package-lock.json`:
 
 ```json
-"otzaria-plugin-validator": "github:Otzaria/otzaria-plugin-validator#v1"
+"otzaria-plugin-validator": "github:Otzaria/otzaria-plugin-validator#<commit-sha>"
 ```
 
 ### מי אחראי על מה
@@ -377,16 +387,16 @@ npm run test:spec-drift                  # נכשל כשהעותק סחף מהמ
 ### רענון: החנות מקבלת את ראש `v1` בכל בנייה
 
 התגית `v1` נעה — `release.yml` מזיז אותה לכל גרסה חדשה. אבל `npm ci` נאמן
-ל‑SHA שב‑`package-lock.json`, ולכן ב‑`deploy.yml` של האתר יש **צעד רענון מפורש**
-אחרי ההתקנה, בשני מקומות ההתקנה (בדיקת ה‑CI והדריסה לשרת):
+ל‑SHA שב‑`package-lock.json`. תהליך הפריסה של האתר בוחר במפורש לרענן: הוא פותר
+את `v1` פעם אחת ומעביר את אותו SHA לבדיקת הבנייה ולפריסה לשרת:
 
 ```bash
-npm install "github:Otzaria/otzaria-plugin-validator#v1" --legacy-peer-deps --no-save
+npm install "github:Otzaria/otzaria-plugin-validator#$VALIDATOR_SHA" --legacy-peer-deps --no-save
 ```
 
-**המשמעות: כלל ולידציה חדש כאן משפיע על החנות בבנייה הבאה שלה, בלי שער סקירה
-ביניהן.** זה מכוון — מי שיש לו גישת כתיבה לריפו אחד יש לו גם לשני. לכן שינוי
-בחומרה של כלל, או כלל חוסם חדש, פוסל מכאן ואילך גם *עדכון* של תוסף שכבר בחנות.
+לפני הזזת `v1`, תהליך השחרור כאן מתקין את ה־commit המועמד באתר ומריץ בדיקות
+חוזה ובניית אתר. תהליך הפריסה בודק שוב את ה־SHA שנבחר. שינוי בחומרה של כלל
+עדיין דורש סקירה: כלל חוסם חדש עשוי לפסול גם עדכון של תוסף שכבר בחנות.
 
 ### חומרה נקבעת אצל הצרכן
 

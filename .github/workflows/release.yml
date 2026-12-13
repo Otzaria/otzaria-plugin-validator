@@ -12,9 +12,26 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-validator
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      MONGODB_URI: mongodb://127.0.0.1:27017/otzaria_ci
+      MONGODB_SERVER_SELECTION_TIMEOUT_MS: '5000'
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +56,9 @@ jobs:
 
       - name: Run tests
         if: steps.tag.outputs.exists == 'false'
-        run: npm test
+        run: |
+          npm test
+          npm run test:spec-drift -- --require-live
 
       # האתר צורך את ראש תגית v1 בכל בנייה, ולכן הזזת התגית משנה מיד
       # מה שהחנות מריצה. בלי השער הזה גרסה ששוברת את הבנייה של האתר
@@ -71,6 +90,11 @@ jobs:
         if: steps.tag.outputs.exists == 'false'
         working-directory: website
         run: npm install "github:Otzaria/otzaria-plugin-validator#${{ github.sha }}" --legacy-peer-deps --no-save
+
+      - name: Verify the website's package contract
+        if: steps.tag.outputs.exists == 'false'
+        working-directory: website
+        run: node --test src/lib/pluginValidationPackage.test.mjs src/lib/pluginSdkSpecPackage.test.mjs
 
       - name: Build the website
         if: steps.tag.outputs.exists == 'false'
