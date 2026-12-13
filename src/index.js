@@ -61,6 +61,7 @@ module.exports = {
   // --- Code scan, cross-checks, design ---
   analyzeApiUsage: extendedValidator.analyzeApiUsage,
   runExtendedValidation: extendedValidator.runExtendedValidation,
+  validateNetwork: extendedValidator.validateNetwork,
   checkDesignCompliance: extendedValidator.checkDesignCompliance,
   scanCodeForApiUsage: extendedValidator.scanCodeForApiUsage,
   stripCommentsForScan: extendedValidator.stripCommentsForScan,
@@ -87,5 +88,7 @@ module.exports = {
   isMetadataFile: knownApi.isMetadataFile,
   TOOL_TAB_ICON_NAME_RE: knownApi.TOOL_TAB_ICON_NAME_RE,
   LOOPBACK_HOSTS: knownApi.LOOPBACK_HOSTS,
+  isLoopbackHost: knownApi.isLoopbackHost,
+  STRICT_NETWORK_PERMISSIONS_VERSION: knownApi.STRICT_NETWORK_PERMISSIONS_VERSION,
   VALID_STABILITY_VALUES: knownApi.VALID_STABILITY_VALUES,
 }

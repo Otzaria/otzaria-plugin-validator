@@ -583,7 +583,7 @@ test('a bare loopback host is accepted in network.allowlist (as Otzaria accepts 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'otz-'))
   fs.writeFileSync(path.join(tmp, 'manifest.json'), JSON.stringify({
     schemaVersion: 1, id: 'com.x.y', name: 'y', version: '1.0.0', entrypoint: 'index.html',
-    minAppVersion: '0.9.95', permissions: ['network.access'],
+    minAppVersion: '0.9.95', permissions: ['network.access', 'network.localhost'],
     network: { enabled: true, allowlist: ['127.0.0.1', 'localhost', 'https://api.example.com'] },
     contributes: { toolTab: { title: 'y' } },
   }))
@@ -1094,6 +1094,163 @@ test('network.localhost satisfies network.fetchStream permission cross-check', (
   )
 })
 
+// ---- network.access (internet) vs network.localhost (local) ----------------
+
+function networkReport(minAppVersion, permissions, allowlist, enabled = true) {
+  return warningsForZip({
+    'manifest.json': JSON.stringify({
+      schemaVersion: 1, id: 'com.example.net2', name: 'net2', version: '1.0.0',
+      minAppVersion, entrypoint: 'index.js', permissions,
+      network: { enabled, allowlist },
+    }),
+    'index.js': '// no api usage',
+  })
+}
+
+test('isLoopbackHost: 127.0.0.0-127.0.0.255, localhost and ::1 only', () => {
+  const { isLoopbackHost } = require('../src/index.js')
+  for (const host of ['localhost', 'LOCALHOST', '::1', '127.0.0.0', '127.0.0.1', '127.0.0.9', '127.0.0.255']) {
+    assert.ok(isLoopbackHost(host), host)
+  }
+  for (const host of [
+    '127.0.1.1', '127.10.10.1', '127.1', '127.0.0.01', '127.0.0.256', '127.0.0', '127.0.0.1.evil.com',
+    'localhost.', '0.0.0.0', '172.0.0.1', '192.168.1.1', '::ffff:127.0.0.1', 'example.com', '',
+  ]) {
+    assert.ok(!isLoopbackHost(host), host)
+  }
+})
+
+test('network: from minAppVersion 0.9.98.1 a local entry needs network.localhost (error)', () => {
+  const r = networkReport('0.9.98.1', ['network.access'], ['127.0.0.9'])
+  assert.ok(r.errors.some((e) => e.includes('network.localhost') && e.includes('127.0.0.9')), r.errors.join(' | '))
+})
+
+test('network: from minAppVersion 0.9.98.1 an internet entry needs network.access (error)', () => {
+  const r = networkReport('0.9.98.1', ['network.localhost'], ['https://api.example.com'])
+  assert.ok(r.errors.some((e) => e.includes('"network.access"') && e.includes('api.example.com')), r.errors.join(' | '))
+})
+
+test('network: both permissions with both kinds of entries are clean from 0.9.98.1', () => {
+  const r = networkReport('0.9.98.1', ['network.access', 'network.localhost'], ['127.0.0.1', 'http://127.0.0.9:36900', 'https://api.example.com'])
+  assert.deepStrictEqual(r.errors, [], r.errors.join(' | '))
+  assert.ok(!r.warnings.some((w) => w.includes('network.allowlist')), r.warnings.join(' | '))
+})
+
+test('network: below 0.9.98.1 the same mismatch is a warning, never an error', () => {
+  const local = networkReport('0.9.98', ['network.access'], ['127.0.0.9'])
+  assert.deepStrictEqual(local.errors, [], local.errors.join(' | '))
+  assert.ok(local.warnings.some((w) => w.includes('network.localhost') && w.includes('0.9.98.1')), local.warnings.join(' | '))
+  const remote = networkReport('0.9.98', ['network.localhost'], ['https://api.example.com'])
+  assert.deepStrictEqual(remote.errors, [], remote.errors.join(' | '))
+  assert.ok(remote.warnings.some((w) => w.includes('"network.access"')), remote.warnings.join(' | '))
+})
+
+test('network: a host that only starts with localhost/127 is internet, not "local-looking"', () => {
+  const r = networkReport('0.9.99', ['network.localhost'], ['https://localhost.example.com', 'https://127.0.0.1.nip.io'])
+  assert.strictEqual(r.errors.length, 1, r.errors.join(' | '))
+  assert.ok(r.errors[0].includes('localhost.example.com') && r.errors[0].includes('127.0.0.1.nip.io'))
+  assert.ok(!r.warnings.some((w) => w.includes('אינה מזוהה כמקומית')), r.warnings.join(' | '))
+})
+
+test('network: non-canonical local spellings get their own warning and are not counted as internet', () => {
+  const r = networkReport('0.9.99', ['network.localhost'], ['http://127.1:11434', 'http://127.10.10.1:80', 'http://localhost.:1234'])
+  assert.deepStrictEqual(r.errors, [], r.errors.join(' | '))
+  assert.strictEqual(r.warnings.filter((w) => w.includes('אינה מזוהה כמקומית')).length, 3, r.warnings.join(' | '))
+})
+
+test('network: userinfo cannot disguise an internet host as local', () => {
+  const r = networkReport('0.9.99', ['network.localhost'], ['http://127.0.0.1@evil.example.com'])
+  assert.ok(r.errors.some((e) => e.includes('"network.access"')), r.errors.join(' | '))
+})
+
+test('network: no permission errors when network.enabled is off', () => {
+  const r = networkReport('0.9.99', ['network.access'], ['127.0.0.9'], false)
+  assert.deepStrictEqual(r.errors, [], r.errors.join(' | '))
+})
+
+test('version comparison includes every hotfix component and rejects malformed components', () => {
+  const { compareCoreVersions } = require('../src/index')
+  assert.strictEqual(compareCoreVersions('0.9.98.1', '0.9.98'), 1)
+  assert.strictEqual(compareCoreVersions('0.9.98', '0.9.98.1'), -1)
+  assert.strictEqual(compareCoreVersions('0.9.98.0', '0.9.98'), 0)
+  assert.strictEqual(compareCoreVersions('0.9.98.1.1', '0.9.98.1'), 1)
+  assert.strictEqual(compareCoreVersions('0.9.98.1-rc.1+42', '0.9.98.1'), 0)
+  assert.strictEqual(compareCoreVersions('0.10.0', '0.9.98.1'), 1)
+  for (const value of ['0.9..98', '0.9.98.', '0.9.1e2', '0.9.NaN']) {
+    assert.throws(() => compareCoreVersions(value, '0.9.98.1'), /פורמט גרסה לא חוקי/)
+  }
+})
+
+test('app-version minimum and maximum checks enforce hotfix boundaries', () => {
+  const base = { id: 'com.example.version', name: 'version', version: '1.0.0', entrypoint: 'index.js' }
+  const validate = (range, appVersion) => validateManifestFields({
+    manifest: buildManifest({ ...base, ...range }), validPermissions: spec.permissions,
+    appVersion, skipAppVersionValidation: false, rules: ['appVersionRange'],
+  })
+  assert.strictEqual(validate({ minAppVersion: '0.9.98.1' }, '0.9.98').length, 1)
+  assert.strictEqual(validate({ maxAppVersion: '0.9.98' }, '0.9.98.1').length, 1)
+  assert.deepStrictEqual(validate({ minAppVersion: '0.9.98.1', maxAppVersion: '0.9.98.1' }, '0.9.98.1+42'), [])
+})
+
+test('network: strict permission boundary includes hotfix suffixes and later versions', () => {
+  const { STRICT_NETWORK_PERMISSIONS_VERSION } = require('../src/index')
+  assert.strictEqual(STRICT_NETWORK_PERMISSIONS_VERSION, '0.9.98.1')
+  for (const version of ['0.9.98.1', '0.9.98.1+99801', '0.9.98.1-rc.1', '0.9.99', '0.10.0']) {
+    const r = networkReport(version, ['network.access'], ['localhost'])
+    assert.strictEqual(r.errors.length, 1, version + ': ' + r.errors.join(' | '))
+  }
+  for (const version of ['0.9.98', '0.9.98.0', '0.9.98+42']) {
+    const r = networkReport(version, ['network.access'], ['localhost'])
+    assert.deepStrictEqual(r.errors, [], version + ': ' + r.errors.join(' | '))
+    assert.strictEqual(r.warnings.filter((w) => w.includes('network.localhost')).length, 1)
+  }
+})
+
+test('network: canonical local URLs preserve case, IPv6 and unreserved-escape semantics', () => {
+  const r = networkReport('0.9.98.1', ['network.localhost'], [
+    'HTTP://LOCALHOST:8080', 'http://[::1]:8080', 'http://%6cocalhost:8080',
+    ' http://127.0.0.9:8080/path ', 'http://user:password@localhost:8080',
+  ])
+  assert.deepStrictEqual(r.errors, [], r.errors.join(' | '))
+  assert.ok(!r.warnings.some((w) => w.includes('network.allowlist')), r.warnings.join(' | '))
+})
+
+test('network: IPv6 spelling is not compressed before permission classification', () => {
+  const r = networkReport('0.9.98.1', ['network.localhost'], [
+    'http://[0:0:0:0:0:0:0:1]:8080', 'http://[2001:db8::1]:8080',
+  ])
+  assert.strictEqual(r.errors.length, 1, r.errors.join(' | '))
+  assert.ok(r.errors[0].includes('0:0:0:0:0:0:0:1') && r.errors[0].includes('2001:db8::1'))
+  assert.ok(r.errors[0].includes('"network.access"'))
+})
+
+test('network: malformed authority does not invent a local or remote host', () => {
+  const r = networkReport('0.9.98.1', [], [
+    'http://example.com:not-a-port', 'http://[localhost]:8080',
+    'http://[::1]suffix:8080', 'http://::1', 'http://', 'http:///path',
+  ])
+  // Dart Uri.tryParse yields no host for these values, so it reports no
+  // permission mismatch. Syntax advisories and enforcement are separate.
+  assert.deepStrictEqual(r.errors, [], r.errors.join(' | '))
+})
+
+test('public validateNetwork reuses the Action rule without code scanning', () => {
+  const { validateNetwork, LOOPBACK_HOSTS, isLoopbackHost } = require('../src/index')
+  const manifest = buildManifest({
+    id: 'com.example.public', name: 'public', version: '1.0.0', entrypoint: 'index.js',
+    minAppVersion: '0.9.98.1', permissions: ['network.access'],
+    network: { enabled: true, allowlist: ['localhost'] },
+  })
+  const errors = []
+  const warnings = []
+  validateNetwork({ manifest, declared: new Set(manifest.permissions), errors, warnings })
+  assert.strictEqual(errors.length, 1)
+  assert.ok(errors[0].includes('network.localhost'))
+  assert.deepStrictEqual(warnings, [])
+  assert.deepStrictEqual([...LOOPBACK_HOSTS], ['localhost', '127.0.0.1', '::1'])
+  assert.ok(isLoopbackHost('127.0.0.9'))
+})
+
 test('ui.pickFolder without fs.folder_access emits a missing-permission warning', () => {
   const files = (permissions, minAppVersion = '0.9.96') => ({
     'manifest.json': JSON.stringify({
@@ -1333,7 +1490,7 @@ test('src/index.js הוא API טהור ואינו מריץ את ה-Action', () =
     'SPEC', 'getApiSpec', 'parseSpecJson', 'buildFallbackSpec', 'mergeWithFallback',
     'buildManifest', 'validateManifestFields', 'MANIFEST_RULES', 'ALL_MANIFEST_RULES',
     'compareCoreVersions', 'validateWhenConditions', 'validateStartupWhenConditions',
-    'analyzeApiUsage', 'runExtendedValidation', 'checkDesignCompliance',
+    'analyzeApiUsage', 'runExtendedValidation', 'validateNetwork', 'checkDesignCompliance',
     'isCodeLikeFile', 'isStyleLikeFile', 'analyzeReachability', 'validateSource',
     'extractZipFiles', 'isBlockedSettingKey',
   ]) {
