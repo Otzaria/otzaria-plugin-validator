@@ -11,7 +11,7 @@ const { buildManifest, validateManifestFields } = require('../src/manifestValida
 const { extractZipFiles } = require('../src/zip')
 const { buildOtzplugin } = require('../src/zipWriter')
 const { analyzeReachability } = require('../src/reachability')
-const { resolveUpdateFields, imageContentType, pickStoreImage, StoreClient, retryConfig, MAX_SCREENSHOTS } = require('../src/publish')
+const { resolveUpdateFields, imageContentType, pickStoreImage, resolvePublishMetadata, StoreClient, retryConfig, MAX_SCREENSHOTS, MAX_IMAGE_BYTES, MAX_DESCRIPTION_CHARS } = require('../src/publish')
 const { MARKER, buildCommentBody, replaceSummaryComment } = require('../src/prComment')
 const {
   buildFallbackSpec,
@@ -94,22 +94,132 @@ function makeStoredZip(files) {
 
 process.stdout.write('Otzaria Plugin Validator — tests\n')
 
-test('pickStoreImage: קלט image, נפילה ל-icon שב-manifest, ואזהרות', () => {
-  const files = new Set(['/p/assets/icon.png', '/repo/store.webp', '/p/logo.svg'])
-  const exists = (f) => files.has(f)
-  const base = { pluginRoot: '/p', repoRoot: '/repo', exists }
-  assert.deepStrictEqual(pickStoreImage({ ...base, manifestIcon: 'assets/icon.png' }), { path: '/p/assets/icon.png' })
-  // קלט מפורש גובר על ה-icon, ונמצא גם בשורש המאגר
-  assert.deepStrictEqual(pickStoreImage({ ...base, imageInput: 'store.webp', manifestIcon: 'assets/icon.png' }), { path: '/repo/store.webp' })
-  assert.deepStrictEqual(pickStoreImage({ ...base }), { path: null })
-  const missing = pickStoreImage({ ...base, imageInput: 'nope.png' })
-  assert.strictEqual(missing.path, null)
-  assert.ok(/לא נמצאה/.test(missing.warning))
-  // icon חסר בדיסק — בלי אזהרה (ה-manifest validator כבר מדווח עליו)
-  assert.deepStrictEqual(pickStoreImage({ ...base, manifestIcon: 'gone.png' }), { path: null, warning: null })
-  const svg = pickStoreImage({ ...base, manifestIcon: 'logo.svg' })
-  assert.strictEqual(svg.path, null)
-  assert.ok(/png\/jpeg/.test(svg.warning))
+function withPublishFiles(fn) {
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'otz-publish-'))
+  const pluginRoot = path.join(repoRoot, 'plugin')
+  fs.mkdirSync(pluginRoot)
+  const write = (name, data) => fs.writeFileSync(path.join(pluginRoot, name), data)
+  try { fn({ repoRoot, pluginRoot }, write) } finally { fs.rmSync(repoRoot, { recursive: true, force: true }) }
+}
+
+test('store image: explicit path, repository fallback and manifest icon', () => {
+  withPublishFiles((base, write) => {
+    write('icon.png', 'image')
+    write('logo.svg', '<svg/>')
+    fs.writeFileSync(path.join(base.repoRoot, 'store.webp'), 'image')
+    assert.deepStrictEqual(pickStoreImage({ ...base, manifestIcon: 'icon.png' }), { path: path.join(base.pluginRoot, 'icon.png') })
+    assert.deepStrictEqual(pickStoreImage({ ...base, imageInput: 'store.webp', manifestIcon: 'icon.png' }), { path: path.join(base.repoRoot, 'store.webp') })
+    assert.deepStrictEqual(pickStoreImage(base), { path: null })
+    assert.match(pickStoreImage({ ...base, imageInput: 'gone.png' }).warning, /לא נמצאה/)
+    assert.match(pickStoreImage({ ...base, manifestIcon: 'logo.svg' }).warning, /png\/jpeg/)
+    assert.match(pickStoreImage({ ...base, manifestIcon: 'gone.png' }).warning, /לא נמצאה/)
+    write('store.webp', 'plugin image')
+    assert.strictEqual(pickStoreImage({ ...base, imageInput: 'store.webp' }).path, path.join(base.pluginRoot, 'store.webp'))
+  })
+})
+
+test('store image: validates regular files and the 5MB limit before reading', () => {
+  withPublishFiles((base, write) => {
+    write('empty.png', '')
+    fs.mkdirSync(path.join(base.pluginRoot, 'directory.png'))
+    write('large.png', 'image')
+    fs.truncateSync(path.join(base.pluginRoot, 'large.png'), MAX_IMAGE_BYTES + 1)
+    for (const imageInput of ['empty.png', 'directory.png', 'large.png']) {
+      const picked = pickStoreImage({ ...base, imageInput })
+      assert.strictEqual(picked.path, null)
+      assert.ok(picked.warning)
+    }
+    fs.truncateSync(path.join(base.pluginRoot, 'large.png'), MAX_IMAGE_BYTES)
+    assert.ok(pickStoreImage({ ...base, imageInput: 'large.png' }).path)
+  })
+})
+
+test('implicit manifest icon remains inside the plugin directory', () => {
+  withPublishFiles((base) => {
+    const outside = path.join(base.repoRoot, 'store.png')
+    fs.writeFileSync(outside, 'image')
+    for (const manifestIcon of ['../store.png', outside]) {
+      assert.match(pickStoreImage({ ...base, manifestIcon }).warning, /בתוך תיקיית התוסף/)
+    }
+    // File symlinks require extra privileges on Windows; the CI runner is Linux.
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(outside, path.join(base.pluginRoot, 'linked.png'))
+      assert.match(pickStoreImage({ ...base, manifestIcon: 'linked.png' }).warning, /בתוך תיקיית התוסף/)
+    }
+    // An explicit publisher input may intentionally use a repository asset.
+    assert.strictEqual(pickStoreImage({ ...base, imageInput: '../store.png' }).path, outside)
+  })
+})
+
+test('publish metadata: ordinary updates never read unused media or description paths', () => {
+  withPublishFiles((base) => {
+    fs.mkdirSync(path.join(base.pluginRoot, 'description.txt'))
+    assert.deepStrictEqual(resolvePublishMetadata({
+      ...base, isUpdate: true, imageInput: 'missing.png', descriptionFile: 'description.txt',
+    }), { image: null, description: null, warnings: [] })
+  })
+})
+
+test('publish metadata: requested image and description updates cannot silently do nothing', () => {
+  withPublishFiles((base, write) => {
+    assert.throws(() => resolvePublishMetadata({ ...base, isUpdate: true, updateImage: true }), /update-image/)
+    assert.throws(() => resolvePublishMetadata({ ...base, isUpdate: true, updateDescription: true }), /update-description/)
+    assert.throws(() => resolvePublishMetadata({ ...base, isUpdate: false, imageInput: 'missing.png' }), /לא נמצאה/)
+    assert.throws(() => resolvePublishMetadata({ ...base, isUpdate: true, updateDescription: true, descriptionFile: 'missing.txt' }), /לא נמצא/)
+    write('icon.svg', '<svg/>')
+    const optional = resolvePublishMetadata({ ...base, isUpdate: false, manifestIcon: 'icon.svg' })
+    assert.strictEqual(optional.image, null)
+    assert.strictEqual(optional.warnings.length, 1)
+    assert.throws(() => resolvePublishMetadata({ ...base, isUpdate: true, updateImage: true, manifestIcon: 'icon.svg' }), /png\/jpeg/)
+  })
+})
+
+test('publish metadata: create/update share text precedence, line breaks and repository fallback', () => {
+  withPublishFiles((base, write) => {
+    write('icon.png', 'image')
+    fs.writeFileSync(path.join(base.repoRoot, 'description.txt'), '\ufeffשורה 1\r\n\r\nשורה 2\rשורה 3\n')
+    for (const isUpdate of [false, true]) {
+      const metadata = resolvePublishMetadata({
+        ...base, isUpdate, updateDescription: true, updateImage: true,
+        manifestIcon: 'icon.png', descriptionFile: 'description.txt',
+      })
+      assert.strictEqual(metadata.image, path.join(base.pluginRoot, 'icon.png'))
+      assert.strictEqual(metadata.description, 'שורה 1\n\nשורה 2\nשורה 3')
+      assert.deepStrictEqual(metadata.warnings, [])
+    }
+    const explicit = resolvePublishMetadata({ ...base, isUpdate: false, description: '  תיאור מפורש  ', descriptionFile: 'missing.txt' })
+    assert.strictEqual(explicit.description, 'תיאור מפורש')
+  })
+})
+
+test('publish metadata: description files must be regular, nonempty and within store limits', () => {
+  withPublishFiles((base, write) => {
+    const read = () => resolvePublishMetadata({ ...base, isUpdate: false, descriptionFile: 'description.txt' })
+    fs.mkdirSync(path.join(base.pluginRoot, 'description.txt'))
+    assert.throws(read, /קובץ רגיל/)
+    fs.rmdirSync(path.join(base.pluginRoot, 'description.txt'))
+    write('description.txt', ' \n ')
+    assert.throws(read, /ריק/)
+    write('description.txt', 'א'.repeat(MAX_DESCRIPTION_CHARS))
+    assert.strictEqual(read().description.length, MAX_DESCRIPTION_CHARS)
+    write('description.txt', 'א'.repeat(MAX_DESCRIPTION_CHARS + 1))
+    assert.throws(read, /10000/)
+    fs.truncateSync(path.join(base.pluginRoot, 'description.txt'), 64 * 1024 + 1)
+    assert.throws(read, /64KB/)
+  })
+})
+
+test('CLI documents description options and rejects missing new path arguments', () => {
+  const { spawnSync } = require('child_process')
+  const cli = path.join(__dirname, '..', 'src', 'cli.js')
+  const help = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' })
+  assert.strictEqual(help.status, 0)
+  assert.ok(help.stdout.includes('--description-file') && help.stdout.includes('--update-description'))
+  for (const flag of ['--image', '--description-file']) {
+    const missing = spawnSync(process.execPath, [cli, flag, '--update-image'], { encoding: 'utf8' })
+    assert.strictEqual(missing.status, 1)
+    assert.ok(missing.stderr.includes(`${flag} requires a path`))
+  }
 })
 
 test('valid plugin passes with no errors', () => {
@@ -742,7 +852,7 @@ test('network-mocked scenarios (publish fallback + pr comment)', async () => {
         ok: true,
         status: 200,
         headers: { getSetCookie: () => [] },
-        json: async () => (method === 'GET' ? { version: '1.0.0', tags: [] } : { plugin: { id: 'new1' } }),
+        json: async () => (method === 'GET' ? { version: '1.0.0', tags: [], description: 'תיאור שנערך באתר' } : { plugin: { id: 'new1' } }),
       }
     }
 
@@ -759,8 +869,8 @@ test('network-mocked scenarios (publish fallback + pr comment)', async () => {
     sent.length = 0
     await new StoreClient('https://otzaria.org').edit({ id: 'abc123', pluginFile, manifest: { version: '1.1.0' } })
     assert.deepStrictEqual(sent[0].body.getAll('screenshots'), [])
-    // בלי description — התיאור הקיים בחנות נשמר (ב-GET המדומה אין תיאור → ריק)
-    assert.strictEqual(sent[0].body.get('description'), '')
+    // בלי description — התיאור הקיים בחנות נשמר.
+    assert.strictEqual(sent[0].body.get('description'), 'תיאור שנערך באתר')
     assert.strictEqual(sent[0].body.get('imageFile'), null)
 
     // עם description (update-description) — התיאור המלא מוחלף; ועם image — תמונת התוסף נשלחת
@@ -770,6 +880,14 @@ test('network-mocked scenarios (publish fallback + pr comment)', async () => {
     })
     assert.strictEqual(sent[0].body.get('description'), 'שורה 1\nשורה 2')
     assert.strictEqual(sent[0].body.get('imageFile').name, 'a.png')
+    assert.strictEqual(sent[0].body.get('imageFile').type, 'image/png')
+
+    sent.length = 0
+    await assert.rejects(
+      new StoreClient('https://otzaria.org').edit({ id: 'abc123', pluginFile, manifest: { version: '1.1.0' }, description: '  ' }),
+      /ריק/
+    )
+    assert.strictEqual(sent.length, 0)
 
     // יותר מ-10 צילומים נדחים לפני השליחה.
     sent.length = 0
@@ -790,12 +908,16 @@ test('network-mocked scenarios (publish fallback + pr comment)', async () => {
 
     // עם אישור: נשלח reportsConsent=true יחד עם כל הצילומים.
     const created = await new StoreClient('https://otzaria.org').upload({
-      pluginFile, manifest: { version: '1.0.0' }, screenshots: shots, reportsConsent: true,
+      pluginFile, manifest: { version: '1.0.0' }, description: 'שורה 1\nשורה 2',
+      screenshots: shots, reportsConsent: true, image: shots[1],
     })
     assert.strictEqual(created.storeId, 'new1')
     assert.ok(sent[0].url.endsWith('/api/plugins/upload'))
     assert.strictEqual(sent[0].body.get('reportsConsent'), 'true')
     assert.strictEqual(sent[0].body.getAll('screenshots').length, 3)
+    assert.strictEqual(sent[0].body.get('description'), 'שורה 1\nשורה 2')
+    assert.strictEqual(sent[0].body.get('imageFile').name, 'b.jpg')
+    assert.strictEqual(sent[0].body.get('imageFile').type, 'image/jpeg')
     fs.rmSync(tmp, { recursive: true, force: true })
   } finally {
     global.fetch = origFetch

@@ -112,6 +112,10 @@ function imageContentType(file) {
 // מגבלת החנות (MAX_SCREENSHOTS באתר) — נבדקת כאן מראש כדי שהכשל יהיה ברור
 // ולא 400 גנרי אחרי שהקובץ כבר נבנה ונשלח.
 const MAX_SCREENSHOTS = 10
+// Otzaria_Website: src/lib/pluginLimits.js and src/lib/pluginSubmission.js.
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_DESCRIPTION_CHARS = 10000
+const MAX_DESCRIPTION_FILE_BYTES = 64 * 1024
 
 function appendScreenshots(form, screenshots) {
   if (screenshots.length > MAX_SCREENSHOTS) {
@@ -125,7 +129,24 @@ function appendScreenshots(form, screenshots) {
 // תמונת התוסף בחנות (imageFile) — נפרדת מצילומי המסך. החנות מקבלת png/jpeg/webp/gif.
 function appendImage(form, image) {
   if (!image) return
+  assertStoreImage(image)
   form.set('imageFile', new Blob([fs.readFileSync(image)], { type: imageContentType(image) }), path.basename(image))
+}
+
+function assertStoreImage(file) {
+  if (!IMAGE_CONTENT_TYPES[path.extname(file).slice(1).toLowerCase()]) {
+    throw new Error(`תמונת התוסף "${path.basename(file)}" אינה png/jpeg/webp/gif`)
+  }
+  const stat = fs.statSync(file)
+  if (!stat.isFile() || stat.size === 0) {
+    throw new Error(`תמונת התוסף "${path.basename(file)}" חייבת להיות קובץ תמונה שאינו ריק`)
+  }
+  if (stat.size > MAX_IMAGE_BYTES) throw new Error('תמונת התוסף גדולה ממגבלת החנות: 5MB')
+}
+
+function isWithin(root, file) {
+  const relative = path.relative(root, file)
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
 /**
@@ -133,20 +154,72 @@ function appendImage(form, image) {
  * לשורש המאגר), ואחרת ה-icon שב-manifest — כך שתוסף עם אייקון מקבל תמונה בחנות
  * בלי הגדרה נוספת. מחזיר { path } או { path: null, warning }.
  */
-function pickStoreImage({ imageInput, pluginRoot, repoRoot, manifestIcon, exists = fs.existsSync }) {
+function pickStoreImage({ imageInput, pluginRoot, repoRoot, manifestIcon }) {
   const rel = (imageInput || '').trim()
   const candidates = rel
     ? [path.resolve(pluginRoot, rel), path.resolve(repoRoot, rel)]
     : manifestIcon ? [path.resolve(pluginRoot, manifestIcon)] : []
   if (!candidates.length) return { path: null }
-  const found = candidates.find((c) => exists(c))
-  if (!found) {
-    return { path: null, warning: rel ? `תמונת התוסף "${rel}" לא נמצאה (לא בתיקיית התוסף ולא בשורש המאגר) — מדלג עליה` : null }
+  // The implicit icon comes from plugin content, not an explicit publisher
+  // input. Never let it select a file outside the plugin, including symlinks.
+  if (!rel && !isWithin(path.resolve(pluginRoot), candidates[0])) {
+    return { path: null, warning: 'ה-icon שב-manifest חייב להפנות לקובץ בתוך תיקיית התוסף — מדלג עליו' }
   }
-  if (!IMAGE_CONTENT_TYPES[path.extname(found).slice(1).toLowerCase()]) {
-    return { path: null, warning: `תמונת התוסף "${path.basename(found)}" אינה png/jpeg/webp/gif — מדלג עליה` }
+  const found = candidates.find((c) => fs.existsSync(c))
+  if (!found) {
+    return { path: null, warning: `תמונת התוסף "${rel || manifestIcon}" לא נמצאה (לא בתיקיית התוסף ולא בשורש המאגר)` }
+  }
+  try {
+    if (!rel && !isWithin(fs.realpathSync(pluginRoot), fs.realpathSync(found))) {
+      throw new Error('ה-icon שב-manifest חייב להפנות לקובץ בתוך תיקיית התוסף')
+    }
+    assertStoreImage(found)
+  } catch (e) {
+    return { path: null, warning: e.message }
   }
   return { path: found }
+}
+
+function normalizeStoreDescription(value) {
+  const description = String(value).replace(/\r\n?/g, '\n').trim()
+  if (!description) throw new Error('התיאור המלא לחנות אינו יכול להיות ריק')
+  if (description.length > MAX_DESCRIPTION_CHARS) {
+    throw new Error(`תיאור מלא חייב להכיל לכל היותר ${MAX_DESCRIPTION_CHARS} תווים`)
+  }
+  return description
+}
+
+// Resolve only fields that will actually be sent. Inputs left in a release
+// workflow must not read files or break later updates without their opt-in.
+function resolvePublishMetadata({
+  isUpdate, pluginRoot, repoRoot, manifestIcon, imageInput = '', updateImage = false,
+  description = '', descriptionFile = '', updateDescription = false,
+}) {
+  const result = { image: null, description: null, warnings: [] }
+  if (!isUpdate || updateImage) {
+    const picked = pickStoreImage({ imageInput, pluginRoot, repoRoot, manifestIcon })
+    if (!picked.path && (imageInput.trim() || updateImage)) {
+      throw new Error(picked.warning || 'update-image מופעל אך לא הוגדר image או icon תקין ב-manifest')
+    }
+    result.image = picked.path
+    if (picked.warning) result.warnings.push(`${picked.warning} — דילוג על תמונת החנות`)
+  }
+  if (!isUpdate || updateDescription) {
+    if (description.trim()) {
+      result.description = normalizeStoreDescription(description)
+    } else if (descriptionFile.trim()) {
+      const rel = descriptionFile.trim()
+      const found = [path.resolve(pluginRoot, rel), path.resolve(repoRoot, rel)].find((f) => fs.existsSync(f))
+      if (!found) throw new Error(`קובץ התיאור "${rel}" לא נמצא`)
+      const stat = fs.statSync(found)
+      if (!stat.isFile()) throw new Error(`קובץ התיאור "${rel}" אינו קובץ רגיל`)
+      if (stat.size > MAX_DESCRIPTION_FILE_BYTES) throw new Error('קובץ התיאור גדול מדי (עד 64KB)')
+      result.description = normalizeStoreDescription(fs.readFileSync(found, 'utf8'))
+    } else if (isUpdate) {
+      throw new Error('update-description מופעל אך לא הוגדר description או description-file עם תיאור מלא')
+    }
+  }
+  return result
 }
 
 // A logged-in store session. One login, reused for resolve/edit/upload across
@@ -236,8 +309,8 @@ class StoreClient {
     }
 
     const fields = resolveUpdateFields({ manifest, current, syncMetadata })
-    if (typeof description === 'string' && description.trim()) {
-      fields.description = description.trim()
+    if (description !== null && description !== undefined) {
+      fields.description = normalizeStoreDescription(description)
       this.log('התיאור המלא בחנות יוחלף בתיאור מהמאגר')
     }
     const form = new FormData()
@@ -281,7 +354,7 @@ class StoreClient {
     const raw = manifest.raw || {}
     const form = new FormData()
     form.set('pluginFile', new Blob([fs.readFileSync(pluginFile)]), path.basename(pluginFile))
-    form.set('description', (description || raw.description || '').toString())
+    form.set('description', normalizeStoreDescription(description || raw.description || ''))
     form.set('tags', JSON.stringify(Array.isArray(tags) ? tags : []))
     form.set('reportsConsent', 'true')
     appendScreenshots(form, screenshots)
@@ -303,4 +376,7 @@ class StoreClient {
   }
 }
 
-module.exports = { StoreClient, resolveUpdateFields, imageContentType, pickStoreImage, CookieJar, retryConfig, MAX_SCREENSHOTS }
+module.exports = {
+  StoreClient, resolveUpdateFields, imageContentType, pickStoreImage, resolvePublishMetadata,
+  CookieJar, retryConfig, MAX_SCREENSHOTS, MAX_IMAGE_BYTES, MAX_DESCRIPTION_CHARS,
+}

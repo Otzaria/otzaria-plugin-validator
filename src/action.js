@@ -7,7 +7,7 @@ const { discoverPlugins } = require('./discover')
 const { validateSource } = require('./validatePlugin')
 const fs = require('fs')
 const { buildOtzplugin } = require('./zipWriter')
-const { StoreClient, pickStoreImage } = require('./publish')
+const { StoreClient, resolvePublishMetadata } = require('./publish')
 const { replaceSummaryComment } = require('./prComment')
 const { formatPlatformsCell } = require('./platforms')
 
@@ -377,20 +377,12 @@ async function maybePublish(validated, buildCache) {
 
       // תמונת התוסף: בדחיפה ראשונה תמיד (קלט image, או ה-icon מה-manifest);
       // בעדכון — רק עם update-image, כדי לא לדרוס תמונה שנערכה באתר.
-      const picked = pickStoreImage({
+      const metadata = resolvePublishMetadata({
+        isUpdate: Boolean(id), updateImage, updateDescription, description, descriptionFile,
         imageInput, pluginRoot: source.root, repoRoot: process.cwd(),
         manifestIcon: manifest.raw && typeof manifest.raw.icon === 'string' ? manifest.raw.icon : null,
       })
-      if (picked.warning) ga.warning(picked.warning)
-
-      // תיאור מלא מקובץ (טקסט; ירידות שורה נשמרות בחנות). בדחיפה ראשונה — אם אין קלט description;
-      // בעדכון — רק עם update-description, כדי לא לדרוס תיאור שנערך באתר.
-      let longDescription = description
-      if (descriptionFile) {
-        const found = [path.resolve(source.root, descriptionFile), path.resolve(process.cwd(), descriptionFile)].find((f) => fs.existsSync(f))
-        if (found) longDescription = longDescription || fs.readFileSync(found, 'utf8').replace(/\r\n?/g, '\n').trim()
-        else ga.warning(`קובץ התיאור "${descriptionFile}" לא נמצא — מדלג עליו`)
-      }
+      for (const warning of metadata.warnings) ga.warning(warning)
 
       let res
       if (id) {
@@ -404,10 +396,10 @@ async function maybePublish(validated, buildCache) {
             throw new Error('update-screenshots מופעל אך לא נמצא אף צילום מסך בקלט screenshots')
           }
         }
-        res = await client.edit({ id, pluginFile: built.path, manifest, syncMetadata, force, screenshots, image: updateImage ? picked.path : null, description: updateDescription ? longDescription : null })
+        res = await client.edit({ id, pluginFile: built.path, manifest, syncMetadata, force, screenshots, image: metadata.image, description: metadata.description })
       } else {
         const screenshots = resolveScreenshots(screenshotsRaw, source.root)
-        res = await client.upload({ pluginFile: built.path, manifest, description: longDescription, screenshots, tags: [], reportsConsent, image: picked.path })
+        res = await client.upload({ pluginFile: built.path, manifest, description: metadata.description, screenshots, tags: [], reportsConsent, image: metadata.image })
         if (res.storeId) ga.info(`מזהה התוסף החדש בחנות: ${res.storeId}`)
       }
 
