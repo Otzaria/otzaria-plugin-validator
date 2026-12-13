@@ -144,7 +144,8 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1'])
 // least this must declare the permission that matches each allowlist entry.
 // Mirrors pluginStrictNetworkPermissionsVersion in
 // lib/plugins/models/plugin_network_permission_mode.dart.
-const STRICT_NETWORK_PERMISSIONS_VERSION = '0.9.99'
+// Transitional fallback for spec snapshots generated before this field existed.
+const STRICT_NETWORK_PERMISSIONS_VERSION = SPEC.versions.strictNetworkPermissions || '0.9.98.1'
 
 module.exports = {
   FALLBACK_PERMISSIONS,

@@ -61,6 +61,7 @@ module.exports = {
   // --- Code scan, cross-checks, design ---
   analyzeApiUsage: extendedValidator.analyzeApiUsage,
   runExtendedValidation: extendedValidator.runExtendedValidation,
+  validateNetwork: extendedValidator.validateNetwork,
   checkDesignCompliance: extendedValidator.checkDesignCompliance,
   scanCodeForApiUsage: extendedValidator.scanCodeForApiUsage,
   stripCommentsForScan: extendedValidator.stripCommentsForScan,

@@ -272,7 +272,7 @@ build/**
   להתעורר (`activationEvents`, או פקד/פריט תפריט שמפעילים את התוסף), שאינו מבקש
   `app.run_on_startup`, שמצהיר על `contributes.toolTab` / `contributes.background.entrypoint`
   / `openPlugin` / `openPluginOnSubmit`, או עם `minAppVersion` נמוך מ‑0.9.98.
-- `minAppVersion` ‏0.9.99 ומעלה ו‑`network.allowlist` שאינו תואם להרשאות: כתובת מקומית (`localhost`, `::1`, `127.0.0.0`–`127.0.0.255`) בלי `network.localhost`, או כתובת אינטרנט בלי `network.access`. מאוצריא 0.9.99 שתי ההרשאות נפרדות לחלוטין. מתחת ל‑0.9.99 אותו אי‑התאמה היא אזהרה.
+- `minAppVersion` ‏0.9.98.1 ומעלה ו‑`network.allowlist` שאינו תואם להרשאות: כתובת מקומית (`localhost`, `::1`, `127.0.0.0`–`127.0.0.255`) בלי `network.localhost`, או כתובת אינטרנט בלי `network.access`. מאוצריא 0.9.98.1 שתי ההרשאות נפרדות לחלוטין. מתחת ל‑0.9.98.1 אותה אי‑התאמה היא אזהרה. השוואת גרסאות כוללת גם את הרכיב הרביעי של גרסאות תיקון.
 - (אופציונלי, עם `app-version`) אי‑תאימות `minAppVersion`/`maxAppVersion`.
 
 **אזהרות** (מוצגות; מפילות רק עם `fail-on-warnings` — זהה ל‑`PluginExtendedValidator`):
@@ -280,8 +280,8 @@ build/**
 - קריאה ל‑API לא מוכר, או רישום ל‑event לא מוכר.
 - שימוש ב‑method ללא ההרשאה הנדרשת, או event ללא `events.subscribe:*`.
 - כתובת שנראית מקומית אך אינה בצורה קנונית (`127.1`, `127.10.10.1`, `localhost.`) — אוצריא רואה אותה כאינטרנט.
-- מתחת ל‑`minAppVersion` ‏0.9.99: כתובת מקומית עם `network.access` בלבד (או כתובת אינטרנט עם `network.localhost` בלבד), שתיחסם מאוצריא 0.9.99.
-- `network.access`/`network.enabled` עם `network.allowlist` ריק או כתובות לא תקינות.
+- מתחת ל‑`minAppVersion` ‏0.9.98.1: כתובת מקומית עם `network.access` בלבד, שתיחסם מאוצריא 0.9.98.1; כתובת אינטרנט עם `network.localhost` בלבד אינה מותרת גם בגרסאות קודמות.
+- `network.access`/`network.localhost`/`network.enabled` עם `network.allowlist` ריק או כתובות לא תקינות.
 
 **הערות פלטפורמה** (notices; לעולם לא מפילות, גם עם `fail-on-warnings`):
 קריאות שזמינותן אינה תואמת את הצהרת `platforms`, הצעות להצהרה והערות על מתודות

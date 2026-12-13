@@ -1,5 +1,7 @@
 'use strict'
 
+const { isIP } = require('node:net')
+
 const {
   KNOWN_UNDOCUMENTED_METHODS,
   isLoopbackHost,
@@ -408,8 +410,9 @@ function analyzeApiUsage({ manifest, files, spec }) {
 // starts with `localhost` or `127` (localhost.example.com) is internet too.
 const LOCAL_LOOKING_RE = /^(localhost\.|127(\.\d+){1,3}\.?)$/i
 
-// Host of an http(s) URL as Dart's Uri.host reports it: userinfo and port
-// stripped, brackets removed from IPv6, percent-decoded, NOT canonicalized.
+// Host used for permission classification, following Dart's Uri.host: strip
+// userinfo/port and IPv6 brackets, decode only unreserved percent escapes,
+// and preserve the address spelling (including expanded IPv6).
 // `new URL()` is deliberately not used — WHATWG rewrites 127.1 and 127.0.0.01
 // to 127.0.0.1, while Otzaria treats those spellings as internet.
 function hostOf(url) {
@@ -421,16 +424,19 @@ function hostOf(url) {
   let host
   if (authority.startsWith('[')) {
     const end = authority.indexOf(']')
-    host = end < 0 ? '' : authority.slice(1, end)
+    if (end < 0 || !/^(?::\d*)?$/.test(authority.slice(end + 1))) return ''
+    host = authority.slice(1, end)
+    if (isIP(host) !== 6) return ''
   } else {
     const colon = authority.indexOf(':')
+    if (colon >= 0 && !/^:\d*$/.test(authority.slice(colon))) return ''
     host = colon >= 0 ? authority.slice(0, colon) : authority
+    if (/[\[\]]/.test(host)) return ''
   }
-  try {
-    return decodeURIComponent(host)
-  } catch {
-    return host
-  }
+  return host.replace(/%([\da-f]{2})/gi, (escaped, hex) => {
+    const character = String.fromCharCode(parseInt(hex, 16))
+    return /^[a-z\d._~-]$/i.test(character) ? character : escaped
+  }).toLowerCase()
 }
 
 function isStrictNetworkVersion(minAppVersion) {
@@ -444,9 +450,11 @@ function isStrictNetworkVersion(minAppVersion) {
 
 /**
  * Port of PluginExtendedValidator._validateNetwork. Advisory (warnings) except
- * for plugins that require 0.9.99 or later, where network.access (internet)
+ * for plugins that require 0.9.98.1 or later, where network.access (internet)
  * and network.localhost (local services) are strictly separate: a destination
  * without its own permission is blocked at runtime, so the mismatch is an error.
+ * `manifest` is normalized with buildManifest. Appends to the caller's error
+ * and warning arrays, so the store can reuse this rule without code scanning.
  */
 function validateNetwork({ manifest, declared, errors, warnings }) {
   const networkRequested =
@@ -582,6 +590,7 @@ function runExtendedValidation({ manifest, files, spec }) {
 
 module.exports = {
   runExtendedValidation,
+  validateNetwork,
   analyzeApiUsage,
   checkDesignCompliance,
   scanCodeForApiUsage,
