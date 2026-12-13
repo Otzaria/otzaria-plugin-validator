@@ -3,7 +3,7 @@
 
 const fs = require('fs')
 const path = require('path')
-const { parseSpecJson } = require('../src/apiSpec')
+const { validateFullSpecJson } = require('./validate-spec')
 const { fetchText, sourceUrl, SPEC_PATH, SOURCE_PATH } = require('./spec-source')
 
 async function syncSpec(args = process.argv.slice(2)) {
@@ -34,7 +34,7 @@ async function syncSpec(args = process.argv.slice(2)) {
     source = { repository: 'Otzaria/otzaria', commit: commits[0].sha, path: 'docs/plugin-sdk/spec.json' }
     text = await fetchText(sourceUrl(source))
   }
-  parseSpecJson(text)
+  validateFullSpecJson(text)
   const changed = !fs.existsSync(SPEC_PATH) || fs.readFileSync(SPEC_PATH, 'utf8') !== text
   if (changed) fs.writeFileSync(SPEC_PATH, text)
   if (source) fs.writeFileSync(SOURCE_PATH, JSON.stringify(source, null, 2) + '\n')

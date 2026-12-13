@@ -1,6 +1,7 @@
 'use strict'
 
-const { DEFAULT_SPEC_URL, parseSpecJson } = require('../src/apiSpec')
+const { DEFAULT_SPEC_URL } = require('../src/apiSpec')
+const { validateFullSpecJson } = require('../scripts/validate-spec')
 const { sourceUrl, fetchText, changedFields } = require('../scripts/spec-source')
 const vendored = require('../src/spec.json')
 const source = require('../src/spec-source.json')
@@ -11,8 +12,7 @@ async function main() {
   let upstream
   try {
     const text = await fetchText(url)
-    parseSpecJson(text)
-    upstream = JSON.parse(text)
+    upstream = validateFullSpecJson(text)
   } catch (err) {
     const message = `SDK source could not be verified: ${err.message}`
     if (process.argv.includes('--require-live')) throw new Error(message)

@@ -15,7 +15,7 @@
     "src"
   ],
   "scripts": {
-    "test": "node test/run.js && node --test test/specSource.test.js",
+    "test": "node test/run.js && node --test test/specSource.test.js test/specSchema.test.js",
     "test:spec-drift": "node test/specDrift.js",
     "sync:spec": "node scripts/sync-spec.js",
     "validate": "node src/cli.js"
