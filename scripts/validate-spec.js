@@ -1,6 +1,7 @@
 'use strict'
 
 const { parseSpecJson } = require('../src/apiSpec')
+const { validateWhenConditionSpec } = require('../src/whenValidator')
 
 // parseSpecJson deliberately accepts the public API-surface projection used by
 // existing consumers. Replacing the bundled contract needs the additional
@@ -40,6 +41,22 @@ function validateFullSpecJson(raw) {
   const manifest = object(data.manifest, 'manifest')
   if (strings(manifest.stability, 'manifest.stability').length === 0) {
     throw new Error('manifest.stability must not be empty')
+  }
+  // Optional for older snapshots; when emitted, these fields must be usable
+  // by the installed grammar before the snapshot is replaced.
+  if (Object.prototype.hasOwnProperty.call(manifest, 'toolTabIconNamePattern')) {
+    const iconPattern = string(manifest.toolTabIconNamePattern, 'manifest.toolTabIconNamePattern')
+    try {
+      new RegExp(iconPattern)
+    } catch (_err) {
+      throw new Error('manifest.toolTabIconNamePattern must be a valid regular expression')
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(data, 'whenConditions')) {
+    validateWhenConditionSpec(data.whenConditions)
+  }
+  if (Object.prototype.hasOwnProperty.call(data, 'permissionMinVersions')) {
+    stringMap(data.permissionMinVersions, 'permissionMinVersions')
   }
   const versions = stringMap(data.versions, 'versions')
   for (const key of ['whenCondition', 'headless']) string(versions[key], `versions.${key}`)

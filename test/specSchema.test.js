@@ -67,3 +67,55 @@ test('design hints and selector patterns cannot break module initialization', ()
     assert.throws(() => validateFullSpecJson(candidate), new RegExp(`designRules.hints.${key}`))
   }
 })
+
+const whenRules = () => ({
+  kinds: ['setting', 'storage', 'all', 'any', 'not'],
+  leafOperators: ['equals', 'notEquals', 'exists', 'contains', 'greaterThan'],
+  maxDepth: 5, maxLeaves: 20, maxKeyLength: 128, maxContainsLength: 100,
+})
+
+test('new rule metadata is optional for older snapshots and checked when present', () => {
+  const older = copySpec()
+  delete older.whenConditions
+  delete older.permissionMinVersions
+  delete older.manifest.toolTabIconNamePattern
+  assert.doesNotThrow(() => validateFullSpecJson(older))
+  const candidate = copySpec()
+  candidate.whenConditions = whenRules()
+  candidate.permissionMinVersions = { 'fs.folder_access': '0.9.97' }
+  candidate.manifest.toolTabIconNamePattern = '^(?:otzaria:|fluent:)?[a-z0-9_]+_24_(regular|filled)$'
+  assert.equal(validateFullSpecJson(candidate), candidate)
+})
+
+test('when metadata rejects unknown grammar until its semantics are implemented', () => {
+  for (const field of ['kinds', 'leafOperators']) {
+    const known = whenRules()[field][0]
+    for (const value of [undefined, null, [], 'storage', [false], ['unknown'], [known, known]]) {
+      const candidate = { ...spec, whenConditions: { ...whenRules(), [field]: value } }
+      assert.throws(() => validateFullSpecJson(candidate), new RegExp('whenConditions.' + field))
+    }
+  }
+  for (const value of [undefined, null, []]) {
+    assert.throws(() => validateFullSpecJson({ ...spec, whenConditions: value }), /whenConditions/)
+  }
+})
+
+test('when metadata requires positive integer limits', () => {
+  for (const field of ['maxDepth', 'maxLeaves', 'maxKeyLength', 'maxContainsLength']) {
+    for (const value of [undefined, null, 0, -1, 1.5, '5']) {
+      const candidate = { ...spec, whenConditions: { ...whenRules(), [field]: value } }
+      assert.throws(() => validateFullSpecJson(candidate), new RegExp('whenConditions.' + field))
+    }
+  }
+})
+
+test('generated icon patterns and permission versions have usable types', () => {
+  for (const value of [undefined, null, 1, '', '(']) {
+    const candidate = copySpec()
+    candidate.manifest.toolTabIconNamePattern = value
+    assert.throws(() => validateFullSpecJson(candidate), /manifest.toolTabIconNamePattern/)
+  }
+  for (const permissionMinVersions of [undefined, null, [], { 'fs.folder_access': 99 }, { 'fs.folder_access': '' }]) {
+    assert.throws(() => validateFullSpecJson({ ...spec, permissionMinVersions }), /permissionMinVersions/)
+  }
+})
