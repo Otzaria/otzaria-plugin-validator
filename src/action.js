@@ -66,6 +66,7 @@ async function main() {
     ga.setOutput('total-plugins', '0')
     ga.setOutput('total-errors', '1')
     ga.setOutput('total-warnings', '0')
+    ga.setOutput('platforms', '{}')
     process.exitCode = 1
     return
   }
@@ -83,8 +84,8 @@ async function main() {
   let totalDesign = 0
   const summaryRows = []
   const validated = []
-  // id -> { declared, inferred } — לפלט platforms של ה-Action.
-  const platformsOutput = {}
+  // id -> { declared, inferred, heuristic } — explicit declaration + advisory.
+  const platformsOutput = Object.create(null)
 
   for (const source of sources) {
     let report
@@ -119,9 +120,10 @@ async function main() {
     if (report.platforms) {
       const p = report.platforms
       ga.info(`פלטפורמות — ${formatPlatformsCell(p)}`)
+      for (const mismatch of p.mismatches) ga.notice(mismatch.message, { file, title: 'Otzaria platforms' })
       if (p.suggestion) ga.notice(p.suggestion.message, { file, title: 'Otzaria platforms' })
       for (const n of p.notes) ga.notice(n.message, { file, title: 'Otzaria platforms' })
-      platformsOutput[report.manifest.id] = { declared: p.declared, inferred: p.inferred }
+      platformsOutput[report.manifest.id] = { declared: p.declared, inferred: p.inferred, heuristic: true }
     }
     if (report.errors.length === 0 && report.warnings.length === 0) {
       ga.info('✓ עבר ללא שגיאות ואזהרות.')

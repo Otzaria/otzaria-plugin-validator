@@ -1410,7 +1410,7 @@ test('platforms: בלי קריאות מוגבלות — מוסק כל הפלטפ
   assert.deepStrictEqual(r.platforms.mismatches, [])
 })
 
-test('platforms: shortcut.create לא-מוגן + הצהרה על android → אזהרה', () => {
+test('platforms: shortcut.create + הצהרה על android → ממצא מייעץ בלבד', () => {
   const r = platformsPlugin(
     { platforms: ['windows', 'android'] },
     "document.querySelector('#b').onclick = () => Otzaria.call('shortcut.create', { label: 'x' })",
@@ -1418,10 +1418,11 @@ test('platforms: shortcut.create לא-מוגן + הצהרה על android → א�
   assert.deepStrictEqual(r.platforms.inferred, ['windows', 'linux', 'macos'])
   assert.strictEqual(r.platforms.mismatches.length, 1)
   assert.deepStrictEqual(r.platforms.mismatches[0].platforms, ['android'])
-  assert.ok(r.warnings.some((w) => w.includes('shortcut.create') && w.includes('android')), r.warnings.join(' | '))
+  assert.ok(!r.warnings.some((w) => w.includes('platforms')), r.warnings.join(' | '))
+  assert.strictEqual(r.platforms.heuristic, true)
 })
 
-test('platforms: קריאה מוגנת בבדיקת payload.app.platform אינה מגבילה ואינה מזהירה', () => {
+test('platforms: קריאה עם הגנת פלטפורמה נשארת ממצא מייעץ, בלי להכשיל', () => {
   const code = [
     "let platform",
     "Otzaria.on('plugin.boot', (payload) => { platform = payload.app.platform })",
@@ -1429,9 +1430,10 @@ test('platforms: קריאה מוגנת בבדיקת payload.app.platform אינ�
     "if (isDesktop()) Otzaria.call('shortcut.create', { label: 'x' })",
   ].join('\n')
   const r = platformsPlugin({ platforms: ['windows', 'android'] }, code)
-  assert.deepStrictEqual(r.platforms.mismatches, [])
-  assert.deepStrictEqual(r.platforms.inferred, [...PLATFORMS])
-  assert.ok(r.platforms.limited[0].guarded)
+  assert.strictEqual(r.platforms.mismatches.length, 1)
+  assert.deepStrictEqual(r.platforms.inferred, ['windows', 'linux', 'macos'])
+  assert.ok(!r.warnings.some((w) => w.includes('platforms')))
+  assert.ok(r.platforms.mismatches[0].message.includes('אינה בודקת זרימת קוד'))
 })
 
 test('platforms: בדיקה שמופיעה רק בהערה אינה נחשבת הגנה', () => {
@@ -1467,11 +1469,13 @@ test('platforms: הערות "degraded" (fonts.listInstalled) אינן משנות
   assert.ok(r.platforms.notes.some((n) => n.method === 'fonts.listInstalled'))
 })
 
-test('platforms: תוסף headless עם import סטטי מוגבל ל-windows/macos', () => {
+test('platforms: מודול headless אינו מוציא Linux מהאומדן בגלל מקור אחסון תלוי התקנה', () => {
   const r = headlessPlugin({}, { 'main.js': "import { x } from './lib.js'\nx()" })
-  assert.deepStrictEqual(r.platforms.inferred, ['windows', 'macos'])
+  assert.deepStrictEqual(r.platforms.inferred, [...PLATFORMS])
+  assert.ok(r.platforms.notes.some((n) => n.method === 'import/export (ES module)' && n.message.includes('Linux')))
   const bundled = headlessPlugin({}, { 'main.js': "const importer = 1 // import { x } from './lib.js'" })
   assert.deepStrictEqual(bundled.platforms.inferred, [...PLATFORMS])
+  assert.ok(!bundled.platforms.notes.some((n) => n.method === 'import/export (ES module)'))
 })
 
 test('platforms: analyzePlatforms ישירות ותא הסיכום', () => {
@@ -1482,7 +1486,7 @@ test('platforms: analyzePlatforms ישירות ותא הסיכום', () => {
   assert.ok(formatPlatformsCell(r).includes('הוצהר: ios'))
   assert.ok(formatPlatformsCell(r).includes('⚠️'))
   const none = analyzePlatforms({ manifest: { entrypoint: 'a.js' }, files: new Map(), apiUsage: new Map() })
-  assert.strictEqual(formatPlatformsCell(none), 'הוצהר: לא הוצהר · מוסק: כולן')
+  assert.strictEqual(formatPlatformsCell(none), 'הוצהר: לא הוצהר · אומדן זמינות API: כולן')
   assert.strictEqual(formatPlatformsCell(null), '—')
 })
 
@@ -1502,6 +1506,81 @@ test('platforms: הייצוא הציבורי (index.js) כולל את ה-API ה�
   assert.strictEqual(typeof pkg.validatePlatformsField, 'function')
   assert.deepStrictEqual(pkg.PLATFORMS, PLATFORMS)
   assert.ok(pkg.ALL_MANIFEST_RULES.includes('platforms'))
+})
+
+test('platforms: אזכור פלטפורמה לא קשור אינו מסתיר קריאה מוגבלת', () => {
+  const snippets = [
+    "console.log(device.platform)",
+    "const help = 'app.getInfo'",
+    "const isDesktop = true",
+    "if (device.platform === 'android') showHelp()",
+  ]
+  for (const prefix of snippets) {
+    const r = platformsPlugin({ platforms: ['android'] }, `${prefix}\nOtzaria.call('shortcut.create')`)
+    assert.deepStrictEqual(r.platforms.inferred, ['windows', 'linux', 'macos'], prefix)
+    assert.strictEqual(r.platforms.mismatches.length, 1, prefix)
+  }
+})
+
+test('platforms: כל מקורות הקריאה נשמרים, גם אם בקובץ אחר יש בדיקת פלטפורמה', () => {
+  const r = platformsPlugin({ platforms: ['ios'] }, "Otzaria.call('shortcut.create')", {
+    'other.js': "if (device.platform === 'windows') Otzaria.shortcut.create()",
+  })
+  assert.deepStrictEqual(r.platforms.limited[0].sources.sort(), ['index.js', 'other.js'])
+  assert.strictEqual(r.platforms.mismatches.length, 1)
+})
+
+test('platforms: תוצאות הן עותקים נפרדים ומפת ההגבלות אינה ניתנת לשינוי', () => {
+  const one = platformsPlugin({}, "Otzaria.call('ui.print')").platforms
+  one.inferred.length = 0
+  one.limited[0].platforms.length = 0
+  const two = platformsPlugin({}, "Otzaria.call('ui.print')").platforms
+  assert.deepStrictEqual(two.inferred, ['windows', 'linux', 'macos', 'ios'])
+  assert.deepStrictEqual(two.limited[0].platforms, two.inferred)
+  assert.ok(Object.isFrozen(PLATFORM_LIMITED_METHODS['ui.print'].platforms))
+})
+
+test('platforms: Action emits advisory, JSON and summary while fail-on-warnings stays green', () => {
+  const { spawnSync } = require('child_process')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'otz-platform-action-'))
+  try {
+    const plugin = path.join(tmp, 'plugin')
+    fs.mkdirSync(plugin)
+    fs.writeFileSync(path.join(plugin, 'manifest.json'), JSON.stringify({
+      schemaVersion: 1, id: 'com.example.platform-test', name: 'platform test', version: '1.0.0',
+      minAppVersion: '0.9.98', entrypoint: 'index.js', permissions: ['ui.create_shortcut'],
+      platforms: ['android', 'windows'],
+    }))
+    fs.writeFileSync(path.join(plugin, 'index.js'),
+      "if (device.platform === 'windows') Otzaria.call('shortcut.create')")
+    const preload = path.join(tmp, 'preload.cjs')
+    fs.writeFileSync(preload,
+      `const api = require(${JSON.stringify(require.resolve('../src/apiSpec'))});\n` +
+      'api.getApiSpec = async () => api.buildFallbackSpec();\n' +
+      "global.fetch = async () => { throw new Error('unexpected network call in Action test') };\n")
+    const output = path.join(tmp, 'output')
+    const summary = path.join(tmp, 'summary')
+    const run = spawnSync(process.execPath, ['--require', preload, path.join(__dirname, '../src/action.js')], {
+      cwd: tmp,
+      env: {
+        INPUT_PATH: plugin, INPUT_PUBLISH: 'false', 'INPUT_FAIL-ON-WARNINGS': 'true',
+        GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
+      },
+      encoding: 'utf8', timeout: 10000,
+    })
+    assert.strictEqual(run.status, 0, `${run.error || ''}\n${run.stdout}\n${run.stderr}`)
+    assert.ok(run.stdout.includes('NOTICE:') && run.stdout.includes('אינה בודקת זרימת קוד'))
+    const outputs = fs.readFileSync(output, 'utf8')
+    const platforms = JSON.parse(outputs.match(/platforms<<ghadelimiter_platforms\n([^\n]+)\n/)[1])
+    assert.deepStrictEqual(platforms['com.example.platform-test'], {
+      declared: ['windows', 'android'], inferred: ['windows', 'linux', 'macos'], heuristic: true,
+    })
+    assert.ok(outputs.includes('passed<<ghadelimiter_passed\ntrue\n'))
+    assert.ok(outputs.includes('total-warnings<<ghadelimiter_total-warnings\n0\n'))
+    assert.ok(fs.readFileSync(summary, 'utf8').includes('אומדן זמינות API'))
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })
 
 Promise.all(pending).then(() => {

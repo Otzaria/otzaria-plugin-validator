@@ -456,14 +456,14 @@ function runExtendedValidation({ manifest, files, spec }) {
   for (const f of usage.methodVersionErrors) errors.push(f.message)
   for (const f of usage.missingEventPermissions) warnings.push(f.message)
 
-  // פלטפורמות: הצהרה שסותרת קריאה לא-מוגנת היא אזהרה; ההמלצה וההערות — notice.
+  // Platform inference cannot prove control flow or fallbacks. Keep its findings
+  // separate from warnings so --fail-on-warnings does not reject guarded code.
   const platforms = analyzePlatforms({
     manifest,
     files,
     apiUsage: usage.apiUsage,
     stripComments: stripCommentsForScan,
   })
-  for (const f of platforms.mismatches) warnings.push(f.message)
 
   let design = { compliant: false, violations: [] }
   try {
