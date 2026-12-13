@@ -12,7 +12,7 @@
 
 GitHub Action אחד שעושה את כל מסלול ההפצה של תוסף אוצריא:
 
-1. **מאמת** — אותן בדיקות בדיוק שרצות בעת אריזה (`pack-plugin`) ובהעלאה לחנות. נכשל על שגיאות, מצביע על מה לתקן.
+1. **מאמת** — מבנה מניפסט, הרשאות ושימושי SDK מול המפרט המופק מאוצריא. כללי הליבה משותפים לאתר; החנות מוסיפה את מדיניות הפרסום שלה. נכשל על שגיאות ומצביע על מה לתקן.
 2. **בונה** — אורז `.otzplugin` תקני מתיקיית התוסף (מכבד תיקיות פיתוח כמו `node_modules`/`.git`, וקובץ [`.otzignore`](#החרגת-קבצים-מהבנייה-otzignore) אופציונלי).
 3. **מפרסם לחנות** — דוחף את הגרסה החדשה ל‑[otzaria.org](https://otzaria.org) אוטומטית, כשמוגדרים הסודות.
 
@@ -495,7 +495,7 @@ npm install "github:Otzaria/otzaria-plugin-validator#$VALIDATOR_SHA" --legacy-pe
 
 באותה רוח `MANIFEST_RULES` מפוצל לכלל‑לפונקציה, ו‑`validateManifestFields`
 מקבל `rules` לבחירת תת‑קבוצה. ה‑Action והאריזה באוצריא מריצים את כולם; החנות
-מריצה `schemaVersion, name, description, toolTabTitle, permissions` בלבד —
+מריצה `schemaVersion, name, description, toolTabTitle, permissions, platforms` בלבד —
 הרחבת הרשימה שם היא **החלטת מדיניות**, לא רפקטור.
 
 ## פיתוח

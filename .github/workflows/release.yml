@@ -2,7 +2,7 @@ name: Release
 
 # פרסום אוטומטי: כל דחיפה ל-main שמשנה את הגרסה ב-package.json (או הפעלה
 # ידנית) יוצרת תגית vX.Y.Z + Release, ומזיזה את תגית ה-major (v1) אליה.
-# אם התגית של הגרסה הנוכחית כבר קיימת — הריצה מדלגת בשקט.
+# אם התגית, תגית ה-major וה-Release כבר פורסמו — הריצה מדלגת.
 on:
   push:
     branches: [main]
@@ -108,7 +108,7 @@ jobs:
       - name: Verify the website's package contract
         if: steps.tag.outputs.exists == 'false'
         working-directory: website
-        run: node --test src/lib/pluginValidationPackage.test.mjs src/lib/pluginSdkSpecPackage.test.mjs
+        run: npm run test:plugin-compatibility
 
       - name: Build the website
         if: steps.tag.outputs.exists == 'false'
