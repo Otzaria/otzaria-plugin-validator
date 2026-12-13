@@ -14,6 +14,13 @@
     {
       "matchDepNames": ["node"],
       "enabled": false
+    },
+    {
+      "description": "mongo מוצמד ל-7.0 כמו ב-deploy.yml של Otzaria_Website: 8.0 ומעלה קורס על קרנל 6.19+ של ה-runner (SERVER-121912, נסגר בלי תיקון). ריצת השחרור משכפלת את בניית האתר, ולכן אסור לה לסטות ממנו.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mongo"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ]
 }
