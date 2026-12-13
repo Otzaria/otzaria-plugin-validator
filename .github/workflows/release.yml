@@ -8,11 +8,6 @@ on:
     branches: [main]
     paths: [package.json]
   workflow_dispatch:
-    inputs:
-      website-ref:
-        description: 'Optional immutable website commit for a coordinated consumer upgrade'
-        required: false
-        type: string
 
 permissions:
   contents: write
@@ -23,6 +18,7 @@ concurrency:
 
 jobs:
   release:
+    if: github.repository == 'Otzaria/otzaria-plugin-validator' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       MONGODB_URI: mongodb://127.0.0.1:27017/otzaria_ci
@@ -50,30 +46,33 @@ jobs:
         id: v
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Check if tag already exists
+      - name: Check publication state
         id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_VERSION: ${{ steps.v.outputs.version }}
         run: |
-          if git rev-parse -q --verify "refs/tags/v${{ steps.v.outputs.version }}" >/dev/null; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          version="v$PACKAGE_VERSION"
+          major="v${PACKAGE_VERSION%%.*}"
+          tagged=$(git rev-parse -q --verify "refs/tags/$version^{commit}" || true)
+          published=$(git rev-parse -q --verify "refs/tags/$major^{commit}" || true)
+          complete=false
+          if [ -n "$tagged" ] && [ -n "$published" ] && \
+             git merge-base --is-ancestor "$tagged" "$published" && \
+             gh release view "$version" >/dev/null 2>&1; then
+            complete=true
+          elif [ -n "$tagged" ] && [ "$tagged" != "$(git rev-parse HEAD)" ]; then
+            echo "Incomplete release $version belongs to $tagged. Rerun its original workflow; its tag will not be overwritten." >&2
+            exit 1
           fi
+          echo "exists=$complete" >> "$GITHUB_OUTPUT"
 
       - name: Run tests
         if: steps.tag.outputs.exists == 'false'
         run: |
           npm test
           npm run test:spec-drift -- --require-live
-
-      - name: Validate the consumer revision
-        if: steps.tag.outputs.exists == 'false'
-        env:
-          WEBSITE_REF: ${{ inputs.website-ref || 'master' }}
-        run: |
-          if [ "$WEBSITE_REF" != master ] && ! [[ "$WEBSITE_REF" =~ ^[a-f0-9]{40}$ ]]; then
-            echo 'website-ref must be an immutable commit SHA.' >&2
-            exit 1
-          fi
 
       # האתר צורך את ראש תגית v1 בכל בנייה, ולכן הזזת התגית משנה מיד
       # מה שהחנות מריצה. בלי השער הזה גרסה ששוברת את הבנייה של האתר
@@ -85,7 +84,6 @@ jobs:
         with:
           repository: Otzaria/Otzaria_Website
           path: website
-          ref: ${{ inputs.website-ref || 'master' }}
 
       - name: Setup Node.js for the website build
         if: steps.tag.outputs.exists == 'false'
@@ -121,16 +119,30 @@ jobs:
         if: steps.tag.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          PACKAGE_VERSION: ${{ steps.v.outputs.version }}
         run: |
-          VERSION="v${{ steps.v.outputs.version }}"
-          MAJOR="v$(echo '${{ steps.v.outputs.version }}' | cut -d. -f1)"
+          set -euo pipefail
+          VERSION="v$PACKAGE_VERSION"
+          MAJOR="v${PACKAGE_VERSION%%.*}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag "$VERSION"
-          git push origin "$VERSION"
+          git fetch --tags --force origin
+          old_major=$(git rev-parse -q --verify "refs/tags/$MAJOR" || true)
+          if [ -n "$old_major" ] && ! git merge-base --is-ancestor "$old_major^{commit}" HEAD; then
+            echo 'Refusing to move the major tag backwards or across unrelated history.' >&2
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            test "$(git rev-parse "refs/tags/$VERSION^{commit}")" = "$(git rev-parse HEAD)"
+          else
+            git tag "$VERSION"
+            git push origin "$VERSION"
+          fi
           git tag -f "$MAJOR"
-          git push -f origin "$MAJOR"
-          gh release create "$VERSION" --title "$VERSION" --generate-notes
+          git push --force-with-lease="refs/tags/$MAJOR:$old_major" origin "refs/tags/$MAJOR"
+          if ! gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release create "$VERSION" --verify-tag --title "$VERSION" --generate-notes
+          fi
 
       # התגית זזה, אבל האתר קולט אותה רק בבנייה הבאה שלו — וה-cron שלו מתעכב
       # בפועל שעות. הדחיפה הזו פורסת מיד. הסוד הוא PAT עם contents:write על
