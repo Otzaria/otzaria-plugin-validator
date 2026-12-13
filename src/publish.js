@@ -112,6 +112,10 @@ function imageContentType(file) {
 // מגבלת החנות (MAX_SCREENSHOTS באתר) — נבדקת כאן מראש כדי שהכשל יהיה ברור
 // ולא 400 גנרי אחרי שהקובץ כבר נבנה ונשלח.
 const MAX_SCREENSHOTS = 10
+// Otzaria_Website: src/lib/pluginLimits.js and src/lib/pluginSubmission.js.
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_DESCRIPTION_CHARS = 10000
+const MAX_DESCRIPTION_FILE_BYTES = 64 * 1024
 
 function appendScreenshots(form, screenshots) {
   if (screenshots.length > MAX_SCREENSHOTS) {
@@ -120,6 +124,102 @@ function appendScreenshots(form, screenshots) {
   for (const shot of screenshots) {
     form.append('screenshots', new Blob([fs.readFileSync(shot)], { type: imageContentType(shot) }), path.basename(shot))
   }
+}
+
+// תמונת התוסף בחנות (imageFile) — נפרדת מצילומי המסך. החנות מקבלת png/jpeg/webp/gif.
+function appendImage(form, image) {
+  if (!image) return
+  assertStoreImage(image)
+  form.set('imageFile', new Blob([fs.readFileSync(image)], { type: imageContentType(image) }), path.basename(image))
+}
+
+function assertStoreImage(file) {
+  if (!IMAGE_CONTENT_TYPES[path.extname(file).slice(1).toLowerCase()]) {
+    throw new Error(`תמונת התוסף "${path.basename(file)}" אינה png/jpeg/webp/gif`)
+  }
+  const stat = fs.statSync(file)
+  if (!stat.isFile() || stat.size === 0) {
+    throw new Error(`תמונת התוסף "${path.basename(file)}" חייבת להיות קובץ תמונה שאינו ריק`)
+  }
+  if (stat.size > MAX_IMAGE_BYTES) throw new Error('תמונת התוסף גדולה ממגבלת החנות: 5MB')
+}
+
+function isWithin(root, file) {
+  const relative = path.relative(root, file)
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+/**
+ * בוחר את קובץ תמונת התוסף לחנות: הקלט image אם ניתן (יחסית לתיקיית התוסף ואז
+ * לשורש המאגר), ואחרת ה-icon שב-manifest — כך שתוסף עם אייקון מקבל תמונה בחנות
+ * בלי הגדרה נוספת. מחזיר { path } או { path: null, warning }.
+ */
+function pickStoreImage({ imageInput, pluginRoot, repoRoot, manifestIcon }) {
+  const rel = (imageInput || '').trim()
+  const candidates = rel
+    ? [path.resolve(pluginRoot, rel), path.resolve(repoRoot, rel)]
+    : manifestIcon ? [path.resolve(pluginRoot, manifestIcon)] : []
+  if (!candidates.length) return { path: null }
+  // The implicit icon comes from plugin content, not an explicit publisher
+  // input. Never let it select a file outside the plugin, including symlinks.
+  if (!rel && !isWithin(path.resolve(pluginRoot), candidates[0])) {
+    return { path: null, warning: 'ה-icon שב-manifest חייב להפנות לקובץ בתוך תיקיית התוסף — מדלג עליו' }
+  }
+  const found = candidates.find((c) => fs.existsSync(c))
+  if (!found) {
+    return { path: null, warning: `תמונת התוסף "${rel || manifestIcon}" לא נמצאה (לא בתיקיית התוסף ולא בשורש המאגר)` }
+  }
+  try {
+    if (!rel && !isWithin(fs.realpathSync(pluginRoot), fs.realpathSync(found))) {
+      throw new Error('ה-icon שב-manifest חייב להפנות לקובץ בתוך תיקיית התוסף')
+    }
+    assertStoreImage(found)
+  } catch (e) {
+    return { path: null, warning: e.message }
+  }
+  return { path: found }
+}
+
+function normalizeStoreDescription(value) {
+  const description = String(value).replace(/\r\n?/g, '\n').trim()
+  if (!description) throw new Error('התיאור המלא לחנות אינו יכול להיות ריק')
+  if (description.length > MAX_DESCRIPTION_CHARS) {
+    throw new Error(`תיאור מלא חייב להכיל לכל היותר ${MAX_DESCRIPTION_CHARS} תווים`)
+  }
+  return description
+}
+
+// Resolve only fields that will actually be sent. Inputs left in a release
+// workflow must not read files or break later updates without their opt-in.
+function resolvePublishMetadata({
+  isUpdate, pluginRoot, repoRoot, manifestIcon, imageInput = '', updateImage = false,
+  description = '', descriptionFile = '', updateDescription = false,
+}) {
+  const result = { image: null, description: null, warnings: [] }
+  if (!isUpdate || updateImage) {
+    const picked = pickStoreImage({ imageInput, pluginRoot, repoRoot, manifestIcon })
+    if (!picked.path && (imageInput.trim() || updateImage)) {
+      throw new Error(picked.warning || 'update-image מופעל אך לא הוגדר image או icon תקין ב-manifest')
+    }
+    result.image = picked.path
+    if (picked.warning) result.warnings.push(`${picked.warning} — דילוג על תמונת החנות`)
+  }
+  if (!isUpdate || updateDescription) {
+    if (description.trim()) {
+      result.description = normalizeStoreDescription(description)
+    } else if (descriptionFile.trim()) {
+      const rel = descriptionFile.trim()
+      const found = [path.resolve(pluginRoot, rel), path.resolve(repoRoot, rel)].find((f) => fs.existsSync(f))
+      if (!found) throw new Error(`קובץ התיאור "${rel}" לא נמצא`)
+      const stat = fs.statSync(found)
+      if (!stat.isFile()) throw new Error(`קובץ התיאור "${rel}" אינו קובץ רגיל`)
+      if (stat.size > MAX_DESCRIPTION_FILE_BYTES) throw new Error('קובץ התיאור גדול מדי (עד 64KB)')
+      result.description = normalizeStoreDescription(fs.readFileSync(found, 'utf8'))
+    } else if (isUpdate) {
+      throw new Error('update-description מופעל אך לא הוגדר description או description-file עם תיאור מלא')
+    }
+  }
+  return result
 }
 
 // A logged-in store session. One login, reused for resolve/edit/upload across
@@ -183,7 +283,9 @@ class StoreClient {
   // version (unless force). See resolveUpdateFields for the admin-sync logic.
   // screenshots: when non-empty, REPLACES all of the plugin's store screenshots
   // (the store's edit route swaps the whole set; there is no per-image append).
-  async edit({ id, pluginFile, manifest, syncMetadata = true, force = false, screenshots = [] }) {
+  // image: when set, REPLACES the plugin's store image (imageFile).
+  // description: when a string, REPLACES the plugin's long store description.
+  async edit({ id, pluginFile, manifest, syncMetadata = true, force = false, screenshots = [], image = null, description = null }) {
     let url = this.editUrl(id)
     let currentRes = await fetchWithCookies(this.jar, url)
     if (currentRes.status === 403) {
@@ -207,11 +309,17 @@ class StoreClient {
     }
 
     const fields = resolveUpdateFields({ manifest, current, syncMetadata })
+    if (description !== null && description !== undefined) {
+      fields.description = normalizeStoreDescription(description)
+      this.log('התיאור המלא בחנות יוחלף בתיאור מהמאגר')
+    }
     const form = new FormData()
     for (const [k, v] of Object.entries(fields)) form.set(k, v)
     form.set('pluginFile', new Blob([fs.readFileSync(pluginFile)]), path.basename(pluginFile))
     appendScreenshots(form, screenshots)
     if (screenshots.length) this.log(`צילומי המסך בחנות יוחלפו ב-${screenshots.length} צילומים מהמאגר`)
+    appendImage(form, image)
+    if (image) this.log(`תמונת התוסף בחנות תוחלף ב-${path.basename(image)}`)
 
     const putRes = await fetchWithCookies(this.jar, url, { method: 'PUT', body: form })
     const result = await putRes.json().catch(() => ({}))
@@ -234,7 +342,7 @@ class StoreClient {
   // consent to receive user bug reports by email (reportsConsent; the site
   // rejects a new plugin without it). The consent must come from the caller
   // (the reports-consent input), never defaulted on the developer's behalf.
-  async upload({ pluginFile, manifest, description, screenshots = [], tags = [], reportsConsent = false }) {
+  async upload({ pluginFile, manifest, description, screenshots = [], tags = [], reportsConsent = false, image = null }) {
     if (!reportsConsent) {
       throw new Error(
         "דחיפה ראשונה (יצירת תוסף חדש) מחייבת אישור קבלת דיווחים ממשתמשים למייל שלך — הוסף לשלב הפרסום את הקלט reports-consent: 'true'"
@@ -246,10 +354,11 @@ class StoreClient {
     const raw = manifest.raw || {}
     const form = new FormData()
     form.set('pluginFile', new Blob([fs.readFileSync(pluginFile)]), path.basename(pluginFile))
-    form.set('description', (description || raw.description || '').toString())
+    form.set('description', normalizeStoreDescription(description || raw.description || ''))
     form.set('tags', JSON.stringify(Array.isArray(tags) ? tags : []))
     form.set('reportsConsent', 'true')
     appendScreenshots(form, screenshots)
+    appendImage(form, image)
 
     const res = await fetchWithCookies(this.jar, `${this.base}/api/plugins/upload`, { method: 'POST', body: form })
     const result = await res.json().catch(() => ({}))
@@ -267,4 +376,7 @@ class StoreClient {
   }
 }
 
-module.exports = { StoreClient, resolveUpdateFields, imageContentType, CookieJar, retryConfig, MAX_SCREENSHOTS }
+module.exports = {
+  StoreClient, resolveUpdateFields, imageContentType, pickStoreImage, resolvePublishMetadata,
+  CookieJar, retryConfig, MAX_SCREENSHOTS, MAX_IMAGE_BYTES, MAX_DESCRIPTION_CHARS,
+}

@@ -19,6 +19,10 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--screenshots') process.env.INPUT_SCREENSHOTS = args[++i] || ''
   else if (a === '--reports-consent') process.env['INPUT_REPORTS-CONSENT'] = 'true'
   else if (a === '--update-screenshots') process.env['INPUT_UPDATE-SCREENSHOTS'] = 'true'
+  else if (a === '--image') process.env.INPUT_IMAGE = requiredValue(a, ++i)
+  else if (a === '--update-image') process.env['INPUT_UPDATE-IMAGE'] = 'true'
+  else if (a === '--description-file') process.env['INPUT_DESCRIPTION-FILE'] = requiredValue(a, ++i)
+  else if (a === '--update-description') process.env['INPUT_UPDATE-DESCRIPTION'] = 'true'
   else if (a === '--description') process.env.INPUT_DESCRIPTION = args[++i] || ''
   else if (a === '--no-sync-metadata') process.env['INPUT_SYNC-METADATA'] = 'false'
   else if (a === '--force') process.env.INPUT_FORCE = 'true'
@@ -26,11 +30,20 @@ for (let i = 0; i < args.length; i++) {
     process.stdout.write(
       'Usage: node src/cli.js <path> [--fail-on-warnings] [--app-version X] [--api-reference-url U]\n' +
       '       [--publish auto|true|false] [--otzaria-user U] [--otzaria-password P] [--otzaria-plugin-id ID] [--base-url URL]\n' +
-      '       [--screenshots a.png,b.png] [--update-screenshots] [--reports-consent] [--description D] [--no-sync-metadata] [--force]\n'
+      '       [--screenshots a.png,b.png] [--update-screenshots] [--image icon.png] [--update-image] [--reports-consent]\n' +
+      '       [--description D] [--description-file description.txt] [--update-description] [--no-sync-metadata] [--force]\n'
     )
     process.exit(0)
   } else positional.push(a)
 }
 if (positional[0]) process.env.INPUT_PATH = positional[0]
+
+function requiredValue(flag, index) {
+  if (!args[index] || args[index].startsWith('--')) {
+    process.stderr.write(`${flag} requires a path\n`)
+    process.exit(1)
+  }
+  return args[index]
+}
 
 require('./action')
