@@ -4,20 +4,30 @@
 //
 // Source of truth: docs/plugin-sdk/spec.json in Otzaria/otzaria, generated from
 // the app's own constants by tool/plugins/generate_plugin_spec.dart. A copy is
-// VENDORED here at src/spec.json, so the validator has the complete surface
-// with no network at all — the outcome never depends on GitHub being reachable.
+// VENDORED here at src/spec.json, so the reviewed SDK surface is available
+// without network access.
 //
 // A live fetch of the same file is still attempted, so an API added after this
-// release is accepted. It can only WIDEN the known sets (see mergeWithFallback),
-// never narrow them.
+// release is accepted. Live additions can change findings for newer APIs;
+// constraints for methods already known to this release remain vendored.
 
 const {
   FALLBACK_PERMISSIONS,
   FALLBACK_API_METHODS,
   FALLBACK_METHOD_MIN_VERSION,
   FALLBACK_EVENTS,
+  KNOWN_UNDOCUMENTED_METHODS,
   METHOD_REQUIRED_PERMISSION,
 } = require('./knownApi')
+
+// Absence of a constraint is also part of the reviewed contract. Include the
+// validator's compatibility methods, not only the documented SDK methods.
+const BUNDLED_METHODS = new Set([
+  ...FALLBACK_API_METHODS,
+  ...KNOWN_UNDOCUMENTED_METHODS,
+  ...Object.keys(FALLBACK_METHOD_MIN_VERSION),
+  ...Object.keys(METHOD_REQUIRED_PERMISSION),
+])
 
 const DEFAULT_SPEC_URL =
   'https://raw.githubusercontent.com/Otzaria/otzaria/dev/docs/plugin-sdk/spec.json'
@@ -93,8 +103,8 @@ function parseSpecJson(raw) {
   }
 }
 
-// Fetch the live spec.json. Any failure returns the vendored copy — which is
-// the same artifact, so the known surface is identical either way.
+// Fetch the live spec.json. Any failure returns the reviewed vendored copy;
+// APIs added since that snapshot are then unrecognized until a package update.
 async function getApiSpec(url = DEFAULT_SPEC_URL) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
@@ -115,30 +125,30 @@ async function getApiSpec(url = DEFAULT_SPEC_URL) {
   }
 }
 
-// Union the live spec over the vendored floor. The live spec only widens the
-// known sets, so a newly-added API is accepted while a lagging spec never
-// rejects something the app already considers valid.
+// Union live API names over the vendored floor. Existing method constraints
+// (including absence of a constraint) change only with a reviewed package.
+// Live version and permission rules apply only to newly introduced methods.
 function mergeWithFallback(spec) {
-  // Versions: start from the vendored floor, then let the live spec override —
-  // both are generated from the same code, so this only picks up new APIs.
+  const apiMethods = new Set([...FALLBACK_API_METHODS, ...spec.apiMethods])
   const methodMinVersions = new Map(Object.entries(FALLBACK_METHOD_MIN_VERSION))
   if (spec.methodMinVersions) {
     for (const [method, version] of spec.methodMinVersions) {
-      methodMinVersions.set(method, version)
+      if (apiMethods.has(method) && !BUNDLED_METHODS.has(method)) {
+        methodMinVersions.set(method, version)
+      }
     }
   }
-  // Permissions: additive only. A permission that was split (ui.pickFolder →
-  // fs.folder_access) is already in the vendored map; letting a lagging spec
-  // override would walk the warning back to the older permission.
   const methodPermissions = new Map(Object.entries(METHOD_REQUIRED_PERMISSION))
   if (spec.methodPermissions) {
     for (const [method, permission] of spec.methodPermissions) {
-      if (!methodPermissions.has(method)) methodPermissions.set(method, permission)
+      if (apiMethods.has(method) && !BUNDLED_METHODS.has(method)) {
+        methodPermissions.set(method, permission)
+      }
     }
   }
   return {
     permissions: new Set([...FALLBACK_PERMISSIONS, ...spec.permissions]),
-    apiMethods: new Set([...FALLBACK_API_METHODS, ...spec.apiMethods]),
+    apiMethods,
     methodMinVersions,
     methodPermissions,
     events: new Set([...FALLBACK_EVENTS, ...spec.events]),

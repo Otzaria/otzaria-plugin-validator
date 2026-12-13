@@ -4,9 +4,10 @@
 // app generates from its own constants (tool/plugins/generate_plugin_spec.dart
 // in Otzaria/otzaria → docs/plugin-sdk/spec.json).
 //
-// The spec is VENDORED at src/spec.json, so the validator behaves identically
-// with or without network. `npm run sync:spec` refreshes it and
-// `npm run test:spec-drift` fails when it lags behind the app.
+// The spec is VENDORED at src/spec.json for offline validation. A live fetch
+// can recognize newer APIs, while this snapshot owns existing method rules.
+// `npm run sync:spec` refreshes it; the drift check compares its pinned source
+// unless --live is requested.
 //
 // Everything below that is NOT in the spec is a validator-local rule and is
 // marked as such.
@@ -30,13 +31,14 @@ const BASELINE_PERMISSIONS = new Set(SPEC.baselinePermissions)
 // New permission (key) covered by a legacy declaration (value).
 const LEGACY_PERMISSION_ALIASES = { ...SPEC.legacyPermissionAliases }
 
-// VALIDATOR-LOCAL. Minimum Otzaria version in which a declared permission
-// exists. An older minAppVersion is a blocking error — old Otzaria rejects
-// unknown permissions. The app has no equivalent constant (it only ever sees
-// its own version), so this list is maintained here.
+// Minimum Otzaria version in which a declared permission exists. The generated
+// map contains thresholds explicitly enforced by the app. Keep the existing
+// compatibility defaults for older snapshots and permissions not catalogued
+// there; a method's introduction date does not prove its permission's date.
 const PERMISSION_MIN_VERSION = {
   'fs.folder_access': '0.9.97',
   'plugin.open_other': '0.9.97',
+  ...SPEC.permissionMinVersions,
 }
 
 // Which Otzaria settings a plugin may read (settings.get, and a `when` leaf of
@@ -121,7 +123,13 @@ function isMetadataFile(relName) {
   return false
 }
 
-const TOOL_TAB_ICON_NAME_RE = /^[a-z0-9_]+_24_(regular|filled)$/
+// Generated from PluginManifest.toolTabIconNamePattern. The fallback is the
+// same current app pattern for snapshots that predate this exported field.
+const TOOL_TAB_ICON_NAME_RE = new RegExp(
+  SPEC.manifest.toolTabIconNamePattern === undefined
+    ? '^(?:otzaria:|fluent:)?[a-z0-9_]+_24_(regular|filled)$'
+    : SPEC.manifest.toolTabIconNamePattern
+)
 
 // Hosts Otzaria treats as local (network.localhost) rather than internet
 // (network.access): `localhost`, `::1` and 127.0.0.0 - 127.0.0.255 in canonical

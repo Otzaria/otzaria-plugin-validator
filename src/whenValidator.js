@@ -7,14 +7,58 @@
 const {
   isBlockedSettingKey,
   WHEN_CONDITION_MIN_VERSION,
+  SPEC,
 } = require('./knownApi')
 const { compareCoreVersions } = require('./manifestValidator')
 
-const MAX_DEPTH = 5
-const MAX_LEAVES = 20
-const MAX_KEY_LENGTH = 128
+// The generated contract owns the limits and enabled grammar. These defaults
+// keep snapshots predating whenConditions compatible with the current app.
+// Sources: PluginWhenConditionKind, PluginWhenLeafOperator and
+// PluginWhenCondition in lib/plugins/models/plugin_when_condition.dart.
+const SUPPORTED_KINDS = ['setting', 'storage', 'all', 'any', 'not']
+const SUPPORTED_LEAF_OPERATORS = ['equals', 'notEquals', 'exists', 'contains', 'greaterThan']
+const DEFAULT_WHEN_CONDITIONS = {
+  kinds: SUPPORTED_KINDS,
+  leafOperators: SUPPORTED_LEAF_OPERATORS,
+  maxDepth: 5,
+  maxLeaves: 20,
+  maxKeyLength: 128,
+  maxContainsLength: 100,
+}
 
-const LEAF_OPERATORS = ['equals', 'notEquals', 'exists']
+// Shared with the spec-sync gate. New operators require an implementation;
+// accepting an unfamiliar name as an ordinary comparison would hide drift.
+function validateWhenConditionSpec(rules) {
+  if (!rules || typeof rules !== 'object' || Array.isArray(rules)) {
+    throw new Error('whenConditions must be an object')
+  }
+  for (const [field, supported] of [
+    ['kinds', SUPPORTED_KINDS], ['leafOperators', SUPPORTED_LEAF_OPERATORS],
+  ]) {
+    const values = rules[field]
+    if (!Array.isArray(values) || values.length === 0 ||
+        values.some((value) => !supported.includes(value)) ||
+        new Set(values).size !== values.length) {
+      throw new Error(`whenConditions.${field} must contain unique supported values`)
+    }
+  }
+  for (const field of ['maxDepth', 'maxLeaves', 'maxKeyLength', 'maxContainsLength']) {
+    if (!Number.isSafeInteger(rules[field]) || rules[field] <= 0) {
+      throw new Error(`whenConditions.${field} must be a positive integer`)
+    }
+  }
+  return rules
+}
+
+const WHEN_RULES = validateWhenConditionSpec(
+  SPEC.whenConditions === undefined ? DEFAULT_WHEN_CONDITIONS : SPEC.whenConditions
+)
+const MAX_DEPTH = WHEN_RULES.maxDepth
+const MAX_LEAVES = WHEN_RULES.maxLeaves
+const MAX_KEY_LENGTH = WHEN_RULES.maxKeyLength
+const MAX_CONTAINS_LENGTH = WHEN_RULES.maxContainsLength
+const KINDS = new Set(WHEN_RULES.kinds)
+const LEAF_OPERATORS = [...WHEN_RULES.leafOperators]
 
 class WhenConditionError extends Error {}
 
@@ -34,6 +78,9 @@ function parseNode(node, { depth, counter, settingKeys }) {
     )
   }
   const field = fields[0]
+  if (!KINDS.has(field)) {
+    throw new WhenConditionError(`unsupported when operator "${field}"`)
+  }
   const value = node[field]
 
   switch (field) {
@@ -72,7 +119,7 @@ function parseLeaf(raw, counter) {
   const key = raw.key
   if (typeof key !== 'string' || key === '' || key.length > MAX_KEY_LENGTH) {
     throw new WhenConditionError(
-      'when leaf key must be a non-empty string of up to 128 characters'
+      `when leaf key must be a non-empty string of up to ${MAX_KEY_LENGTH} characters`
     )
   }
   const unknown = Object.keys(raw).find(
@@ -85,7 +132,7 @@ function parseLeaf(raw, counter) {
   )
   if (declared.length !== 1) {
     throw new WhenConditionError(
-      'when leaf requires exactly one of equals, notEquals, exists'
+      'when leaf requires exactly one operator'
     )
   }
   const operator = declared[0]
@@ -93,6 +140,20 @@ function parseLeaf(raw, counter) {
   if (operator === 'exists') {
     if (typeof compared !== 'boolean') {
       throw new WhenConditionError('when exists must be a bool')
+    }
+  } else if (operator === 'greaterThan') {
+    if (typeof compared !== 'number') {
+      throw new WhenConditionError('when greaterThan must be a number')
+    }
+  } else if (operator === 'contains') {
+    if (typeof compared !== 'string' && typeof compared !== 'number') {
+      throw new WhenConditionError('when contains must be a string or a number')
+    }
+    if (typeof compared === 'string' &&
+        (compared.length === 0 || compared.length > MAX_CONTAINS_LENGTH)) {
+      throw new WhenConditionError(
+        `when contains must be a non-empty string of up to ${MAX_CONTAINS_LENGTH} characters`
+      )
     }
   } else if (
     compared !== null &&
@@ -203,4 +264,4 @@ function validateStartupWhenConditions(rawManifest) {
   })
 }
 
-module.exports = { validateWhenConditions, validateStartupWhenConditions }
+module.exports = { validateWhenConditions, validateStartupWhenConditions, validateWhenConditionSpec }

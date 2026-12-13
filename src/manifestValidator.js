@@ -266,7 +266,7 @@ const MANIFEST_RULES = {
   toolTabIcon({ manifest, errors }) {
     if (manifest.toolTabIconName != null && !TOOL_TAB_ICON_NAME_RE.test(manifest.toolTabIconName)) {
       errors.push(
-        'toolTab.iconName חייב להיות שם אייקון FluentUI 24px תקין (למשל "book_24_regular" או "calendar_24_filled")'
+        'toolTab.iconName חייב להיות שם אייקון 24px תקין (למשל "book_24_regular" או "fluent:book_24_regular")'
       )
     }
   },

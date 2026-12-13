@@ -1368,7 +1368,7 @@ test('when תקין על תרומות ועל activationEvents עובר בלי ש
 test('עלה עם שני אופרטורים נפסל', () => {
   const r = whenPlugin(toolbarWhen({ setting: { key: 'key-dark-mode', equals: true, exists: true } }))
   assert.ok(
-    r.errors.some((e) => e.includes('toolbarItems') && e.includes('exactly one of equals')),
+    r.errors.some((e) => e.includes('toolbarItems') && e.includes('exactly one operator')),
     'expected leaf-operator error: ' + r.errors.join(' | ')
   )
 })
