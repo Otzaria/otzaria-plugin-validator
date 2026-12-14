@@ -26,6 +26,9 @@ jobs:
         with:
           node-version: '20'
       - name: Refresh the generated app contract
+        env:
+          # Authenticated API calls avoid the shared per-IP rate limit (HTTP 403).
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm run sync:spec
       - name: Verify the candidate contract
         run: |
