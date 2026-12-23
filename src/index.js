@@ -62,6 +62,7 @@ module.exports = {
   analyzeApiUsage: extendedValidator.analyzeApiUsage,
   runExtendedValidation: extendedValidator.runExtendedValidation,
   validateNetwork: extendedValidator.validateNetwork,
+  validateToolTabFlags: extendedValidator.validateToolTabFlags,
   checkDesignCompliance: extendedValidator.checkDesignCompliance,
   scanCodeForApiUsage: extendedValidator.scanCodeForApiUsage,
   stripCommentsForScan: extendedValidator.stripCommentsForScan,

@@ -1576,6 +1576,34 @@ test('checkDesignCompliance קורא גם Buffer וגם מחרוזת', () => {
   assert.equal(fromText.compliant, true)
 })
 
+// ---- contributes.toolTab.allowMultipleInstances ------------------------------
+
+function multiInstancePlugin(overrides = {}) {
+  return warningsForZip({
+    'manifest.json': JSON.stringify({
+      schemaVersion: 1, id: 'com.example.multi', name: 'multi', version: '1.0.0',
+      minAppVersion: '0.9.99', entrypoint: 'index.html', permissions: [],
+      contributes: { toolTab: { title: 'multi', allowMultipleInstances: true } },
+      ...overrides,
+    }),
+    'index.html': '<html dir="rtl" lang="he"></html>',
+  }).errors.filter((e) => e.includes('allowMultipleInstances'))
+}
+
+test('allowMultipleInstances: minAppVersion נמוך מ-0.9.99 נחסם, כמו בהתקנה באוצריא', () => {
+  assert.equal(multiInstancePlugin({ minAppVersion: '0.9.98.3' }).length, 1)
+  assert.deepStrictEqual(multiInstancePlugin(), [])
+})
+
+test('allowMultipleInstances: ערך שאינו bool נחסם, false מותר בכל גרסה', () => {
+  const withFlag = (value) => multiInstancePlugin({
+    minAppVersion: '0.9.98',
+    contributes: { toolTab: { title: 'multi', allowMultipleInstances: value } },
+  })
+  assert.equal(withFlag('yes').length, 1)
+  assert.deepStrictEqual(withFlag(false), [])
+})
+
 // ---- headless ---------------------------------------------------------------
 
 function headlessPlugin(overrides = {}, files = {}) {
