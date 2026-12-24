@@ -266,7 +266,9 @@ function validateToolTabFlags({ manifest }) {
       ]
     }
   } catch (_e) {
-    // invalid minAppVersion format — reported by validateManifestFields
+    // The CLI may skip installed-app compatibility validation, so no other
+    // rule is guaranteed to report a malformed minimum version here.
+    return ['contributes.toolTab.allowMultipleInstances דורש minAppVersion בפורמט גרסה תקין']
   }
   return []
 }
