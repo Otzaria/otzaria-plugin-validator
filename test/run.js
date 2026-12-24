@@ -1490,7 +1490,7 @@ test('src/index.js הוא API טהור ואינו מריץ את ה-Action', () =
     'SPEC', 'getApiSpec', 'parseSpecJson', 'buildFallbackSpec', 'mergeWithFallback',
     'buildManifest', 'validateManifestFields', 'MANIFEST_RULES', 'ALL_MANIFEST_RULES',
     'compareCoreVersions', 'validateWhenConditions', 'validateStartupWhenConditions',
-    'analyzeApiUsage', 'runExtendedValidation', 'validateNetwork', 'checkDesignCompliance',
+    'analyzeApiUsage', 'runExtendedValidation', 'validateNetwork', 'validateToolTabFlags', 'checkDesignCompliance',
     'isCodeLikeFile', 'isStyleLikeFile', 'analyzeReachability', 'validateSource',
     'extractZipFiles', 'isBlockedSettingKey',
   ]) {
@@ -1574,6 +1574,59 @@ test('checkDesignCompliance קורא גם Buffer וגם מחרוזת', () => {
   const fromBuffer = checkDesignCompliance(new Map([['a.html', Buffer.from(html, 'utf8')]]))
   assert.deepEqual(fromBuffer, fromText)
   assert.equal(fromText.compliant, true)
+})
+
+// ---- contributes.toolTab.allowMultipleInstances ------------------------------
+
+function multiInstancePlugin(overrides = {}) {
+  return warningsForZip({
+    'manifest.json': JSON.stringify({
+      schemaVersion: 1, id: 'com.example.multi', name: 'multi', version: '1.0.0',
+      minAppVersion: '0.9.99', entrypoint: 'index.html', permissions: [],
+      contributes: { toolTab: { title: 'multi', allowMultipleInstances: true } },
+      ...overrides,
+    }),
+    'index.html': '<html dir="rtl" lang="he"></html>',
+  }).errors.filter((e) => e.includes('allowMultipleInstances'))
+}
+
+test('allowMultipleInstances: minAppVersion נמוך מ-0.9.99 נחסם, כמו בהתקנה באוצריא', () => {
+  assert.equal(multiInstancePlugin({ minAppVersion: '0.9.98.3' }).length, 1)
+  assert.deepStrictEqual(multiInstancePlugin(), [])
+})
+
+test('allowMultipleInstances: ערך שאינו bool נחסם, false מותר בכל גרסה', () => {
+  const withFlag = (value) => multiInstancePlugin({
+    minAppVersion: '0.9.98',
+    contributes: { toolTab: { title: 'multi', allowMultipleInstances: value } },
+  })
+  for (const value of ['yes', 'false', 0, 1, [], {}]) {
+    assert.equal(withFlag(value).length, 1, JSON.stringify(value))
+  }
+  for (const value of [false, null, undefined]) {
+    assert.deepStrictEqual(withFlag(value), [], JSON.stringify(value))
+  }
+})
+
+test('allowMultipleInstances: core-version boundary includes hotfixes and defaults', () => {
+  for (const minAppVersion of [undefined, '0.9.98.999']) {
+    assert.equal(multiInstancePlugin({ minAppVersion }).length, 1)
+  }
+  for (const minAppVersion of ['0.9.99.0', '0.9.99-rc.1+42', '0.9.99.1', '0.10.0']) {
+    assert.deepStrictEqual(multiInstancePlugin({ minAppVersion }), [], minAppVersion)
+  }
+})
+
+test('allowMultipleInstances: old plugins without a tool tab remain valid', () => {
+  for (const contributes of [undefined, null, {}, { toolTab: null }, { toolTab: { title: 'multi' } }]) {
+    assert.deepStrictEqual(multiInstancePlugin({ minAppVersion: '0.9.89', contributes }), [])
+  }
+})
+
+test('allowMultipleInstances: malformed minimum version cannot bypass the feature gate', () => {
+  for (const minAppVersion of ['', 'invalid', '0.9..99']) {
+    assert.equal(multiInstancePlugin({ minAppVersion }).length, 1, minAppVersion)
+  }
 })
 
 // ---- headless ---------------------------------------------------------------

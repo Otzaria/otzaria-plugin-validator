@@ -1,6 +1,6 @@
 {
   "name": "otzaria-plugin-validator",
-  "version": "1.20.2",
+  "version": "1.20.3",
   "description": "GitHub Action and shared library to validate Otzaria plugins against the generated SDK contract.",
   "main": "src/index.js",
   "bin": {

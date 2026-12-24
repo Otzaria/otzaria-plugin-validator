@@ -11,6 +11,7 @@ const {
   BASELINE_PERMISSIONS,
   LEGACY_PERMISSION_ALIASES,
   PERMISSION_MIN_VERSION,
+  MULTIPLE_INSTANCES_MIN_VERSION,
   SPEC,
 } = require('./knownApi')
 const { compareCoreVersions } = require('./manifestValidator')
@@ -240,6 +241,36 @@ function checkDesignCompliance(files) {
   }
 
   return { compliant: violations.length === 0, violations }
+}
+
+// ---- contributes.toolTab ----------------------------------------------------
+
+/**
+ * Blocking validation of `contributes.toolTab.allowMultipleInstances`.
+ * Port of PluginExtendedValidator._validateToolTabFlags.
+ *
+ * @param {object} args
+ * @param {object} args.manifest normalized manifest (raw JSON under .raw)
+ * @returns {string[]} blocking errors
+ */
+function validateToolTabFlags({ manifest }) {
+  const raw = manifest.raw?.contributes?.toolTab?.allowMultipleInstances
+  if (raw === undefined || raw === null || raw === false) return []
+  if (raw !== true) return ['contributes.toolTab.allowMultipleInstances חייב להיות true או false']
+  try {
+    if (compareCoreVersions(MULTIPLE_INSTANCES_MIN_VERSION, manifest.minAppVersion) > 0) {
+      return [
+        'contributes.toolTab.allowMultipleInstances נתמך החל מגרסה ' +
+          `${MULTIPLE_INSTANCES_MIN_VERSION}, אך minAppVersion שהוצהר הוא ` +
+          `${manifest.minAppVersion}. עדכן את minAppVersion`,
+      ]
+    }
+  } catch (_e) {
+    // The CLI may skip installed-app compatibility validation, so no other
+    // rule is guaranteed to report a malformed minimum version here.
+    return ['contributes.toolTab.allowMultipleInstances דורש minAppVersion בפורמט גרסה תקין']
+  }
+  return []
 }
 
 // ---- API / permission cross-checks (shared, severity-free) ------------------
@@ -555,6 +586,9 @@ function runExtendedValidation({ manifest, files, spec }) {
   // Blocking: a headless plugin with no way to run is rejected at install.
   for (const err of validateHeadless({ manifest })) errors.push(err)
 
+  // Blocking: Otzaria refuses to install the plugin.
+  for (const err of validateToolTabFlags({ manifest })) errors.push(err)
+
   const usage = analyzeApiUsage({ manifest, files, spec })
 
   for (const f of usage.unknownMethods) warnings.push(f.message)
@@ -591,6 +625,7 @@ function runExtendedValidation({ manifest, files, spec }) {
 module.exports = {
   runExtendedValidation,
   validateNetwork,
+  validateToolTabFlags,
   analyzeApiUsage,
   checkDesignCompliance,
   scanCodeForApiUsage,

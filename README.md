@@ -274,6 +274,8 @@ build/**
   להתעורר (`activationEvents`, או פקד/פריט תפריט שמפעילים את התוסף), שאינו מבקש
   `app.run_on_startup`, שמצהיר על `contributes.toolTab` / `contributes.background.entrypoint`
   / `openPlugin` / `openPluginOnSubmit`, או עם `minAppVersion` נמוך מ‑0.9.98.
+- `contributes.toolTab.allowMultipleInstances` שאינו בוליאני, או `true` עם
+  `minAppVersion` נמוך מ‑0.9.99.
 - `minAppVersion` ‏0.9.98.1 ומעלה ו‑`network.allowlist` שאינו תואם להרשאות: כתובת מקומית (`localhost`, `::1`, `127.0.0.0`–`127.0.0.255`) בלי `network.localhost`, או כתובת אינטרנט בלי `network.access`. מאוצריא 0.9.98.1 שתי ההרשאות נפרדות לחלוטין. מתחת ל‑0.9.98.1 אותה אי‑התאמה היא אזהרה. השוואת גרסאות כוללת גם את הרכיב הרביעי של גרסאות תיקון.
 - (אופציונלי, עם `app-version`) אי‑תאימות `minAppVersion`/`maxAppVersion`.
 
